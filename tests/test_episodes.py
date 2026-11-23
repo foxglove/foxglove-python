@@ -85,9 +85,7 @@ def test_create_episodes_serializes_inputs():
         ),
         (
             503,
-            {
-                "error": "Infrastructure credit availability could not be determined. Please retry."
-            },
+            {"error": "Episodes could not be created. Please retry."},
         ),
         (
             429,

@@ -3804,9 +3804,9 @@ class Client:
         or "not_applicable"). "not_applicable" means the trigger source did not
         match the run filter, so the agent did not run. Unlike "no_result", it
         does not mean the agent ran and found nothing. ``result_summary`` explains
-        the result when available. ``result`` is ``None`` when there is no outcome
-        yet. ``model`` is the model the run's chat used, or ``None`` if it has no
-        chat.
+        the result when available. Both fields are ``None`` when the run has no
+        outcome, for example while it is in progress or after it stops early.
+        ``model`` is the model the run's chat used, or ``None`` if it has no chat.
         ``trigger_source``, ``trigger_schedule``, and ``token_usage`` are passed
         through unchanged with the API's field names.
 

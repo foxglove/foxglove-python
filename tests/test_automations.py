@@ -661,7 +661,11 @@ def test_get_automation_runs_and_detail_preserve_not_applicable():
     responses.add(
         responses.GET,
         api_url("/v1/automations/runs/run_1"),
-        json={**skipped, "finalAnswer": None, "trigger": None},
+        json={
+            **skipped,
+            "finalAnswer": None,
+            "trigger": _trigger_json(eventType="recording.created", configuration={}),
+        },
     )
     client = Client("test")
     (listed,) = client.get_automation_runs(project_id="prj_1")

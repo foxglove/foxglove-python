@@ -633,6 +633,47 @@ def test_get_automation_run():
 
 
 @responses.activate
+def test_get_automation_runs_and_detail_preserve_not_applicable():
+    summary = "The source did not match the run filter."
+    skipped = _run_json(
+        status="succeeded",
+        completedAt=NOW.isoformat(),
+        execution="finished",
+        result="not_applicable",
+        resultSummary=summary,
+        automationName="Triage new recordings",
+        triggerSource=TRIGGER_SOURCE,
+        tokenUsage=None,
+    )
+    responses.add(
+        responses.GET,
+        api_url("/v1/automations/runs"),
+        json={
+            "runs": [
+                {
+                    **skipped,
+                    "triggerEventType": "recording.created",
+                    "triggerSchedule": None,
+                }
+            ]
+        },
+    )
+    responses.add(
+        responses.GET,
+        api_url("/v1/automations/runs/run_1"),
+        json={**skipped, "finalAnswer": None, "trigger": None},
+    )
+    client = Client("test")
+    (listed,) = client.get_automation_runs(project_id="prj_1")
+    detail = client.get_automation_run(run_id="run_1")
+    for run in (listed, detail):
+        assert run["status"] == "succeeded"
+        assert run["result"] == "not_applicable"
+        assert run["result_summary"] == summary
+    assert detail["final_answer"] is None
+
+
+@responses.activate
 def test_get_manual_automation_run_in_progress():
     responses.add(
         responses.GET,

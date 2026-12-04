@@ -3800,11 +3800,13 @@ class Client:
         ``get_automation_run`` to read a run's prompts and final answer.
         ``execution`` says whether Foxglove ran the automation to the end
         ("pending", "running", "finished", "error", or "blocked"), separate from
-        what the run found. ``result`` is what the agent reported the run
-        accomplished ("succeeded", "needs_review", "failed", or "no_result"), and
-        ``result_summary`` is its one-sentence summary; both are ``None`` when the
-        agent did not report a result. ``model`` is the model the run's chat used,
-        or ``None`` until the run's chat exists.
+        the run's ``result`` ("succeeded", "needs_review", "failed", "no_result",
+        or "not_applicable"). "not_applicable" means the trigger source did not
+        match the run filter, so the agent did not run. Unlike "no_result", it
+        does not mean the agent ran and found nothing. ``result_summary`` explains
+        the result when available. Both fields are ``None`` when the run has no
+        outcome, for example while it is in progress or after it stops early.
+        ``model`` is the model the run's chat used, or ``None`` if it has no chat.
         ``trigger_source``, ``trigger_schedule``, and ``token_usage`` are passed
         through unchanged with the API's field names.
 

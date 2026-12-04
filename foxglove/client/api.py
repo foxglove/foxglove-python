@@ -168,12 +168,10 @@ class ProgressBufferReader(IO[Any]):
         return self.__progress
 
 
-def json_or_raise(
-    response: requests.Response, *, include_service_unavailable_message: bool = False
-):
+def json_or_raise(response: requests.Response):
     """
     Returns parsed JSON response, or raises if API returned an error.
-    Includes the server message for client errors and, when requested, HTTP 503.
+    Includes the server message for client errors and HTTP 503.
     """
     try:
         json = response.json()
@@ -184,8 +182,8 @@ def json_or_raise(
 
     if 400 <= response.status_code < 500 and isinstance(json, dict):
         response.reason = json.get("error", response.reason)
-    elif include_service_unavailable_message and response.status_code == 503:
-        message = json.get("error") if isinstance(json, dict) else None
+    elif response.status_code == 503 and isinstance(json, dict):
+        message = json.get("error")
         if isinstance(message, str) and message:
             response.reason = message
 
@@ -2597,9 +2595,7 @@ class Client:
             self.__url__("/v1/episodes"),
             json={"projectId": project_id, "episodes": serialized},
         )
-        return json_or_raise(response, include_service_unavailable_message=True)[
-            "episodes"
-        ]
+        return json_or_raise(response)["episodes"]
 
     def update_episodes(self, *, episodes: List[Dict[str, Any]]):
         """Update episodes in one transaction and return each episode's resulting version.

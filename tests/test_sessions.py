@@ -192,10 +192,10 @@ def test_get_sessions_without_a_device():
     responses.add(
         responses.GET,
         api_url("/v1/sessions"),
-        match=[query_string_matcher("hasDevice=false")],
+        match=[query_string_matcher("deviceId=")],
         json=[s],
     )
-    result = Client("test").get_sessions(has_device=False)
+    result = Client("test").get_sessions(device_id="")
     assert result[0]["device"] is None
 
 

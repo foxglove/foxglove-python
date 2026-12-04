@@ -3027,12 +3027,12 @@ class Client:
         limit: Optional[int] = None,
         offset: Optional[int] = None,
         query: Optional[str] = None,
-        has_device: Optional[bool] = None,
     ):
         """Fetches sessions.
 
         project_id: Optionally filter sessions by this project ID.
-        device_id: Optionally filter sessions by this device ID.
+        device_id: Optionally filter sessions by this device ID. Pass an empty string
+            to return only sessions without a device.
         device_name: Optionally filter sessions by this device name.
         key_matches: Optionally filter sessions by partially matching on this key.
         start: Optionally specify the start of an inclusive time range.
@@ -3046,8 +3046,6 @@ class Client:
         offset: Optionally offset the results by this many records.
         query: Optionally filter sessions on custom properties using a space-separated
             query string (e.g. "key:value").
-        has_device: Optionally filter sessions by whether they have a device.
-            False returns only sessions without a device.
         """
 
         all_params = {
@@ -3062,9 +3060,6 @@ class Client:
             "limit": limit,
             "offset": offset,
             "query": query,
-            "hasDevice": (
-                bool_query_param(has_device) if has_device is not None else None
-            ),
         }
         response = self.__session.get(
             self.__url__("/v1/sessions"),

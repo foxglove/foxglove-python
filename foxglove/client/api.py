@@ -1669,7 +1669,6 @@ class Client:
         session_key: Optional[str] = None,
         topic: Optional[str] = None,
         metadata_query: Optional[str] = None,
-        has_device: Optional[bool] = None,
     ):
         """Fetches recordings.
 
@@ -1694,8 +1693,6 @@ class Client:
         :param topic: Optionally filter responses to recordings containing this topic.
         :param metadata_query: Optionally filter recordings by metadata using the
             recordings search query syntax (e.g. "key:value").
-        :param has_device: Optionally filter recordings by whether they have a device.
-            False returns only recordings without a device.
         """
         all_params = {
             "deviceId": device_id,
@@ -1715,9 +1712,6 @@ class Client:
             "sessionKey": session_key,
             "topic": topic,
             "metadataQuery": metadata_query,
-            "hasDevice": (
-                bool_query_param(has_device) if has_device is not None else None
-            ),
         }
         response = self.__session.get(
             self.__url__("/v1/recordings"),

@@ -183,18 +183,6 @@ def test_get_recordings_topic_and_metadata_query():
 
 
 @responses.activate
-def test_get_recordings_has_device():
-    responses.add(
-        responses.GET,
-        api_url("/v1/recordings"),
-        match=[query_param_matcher({"hasDevice": "false"})],
-        json=[_recording_json()],
-    )
-    recordings = Client("test").get_recordings(has_device=False)
-    assert [r["id"] for r in recordings] == ["rec_1"]
-
-
-@responses.activate
 def test_get_recording_by_id():
     location = {"scheme": "gs", "path": "a b.mcap", "bucket": "bucket"}
     responses.add(

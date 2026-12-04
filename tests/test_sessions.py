@@ -171,6 +171,35 @@ def test_create_session():
 
 
 @responses.activate
+def test_create_session_without_a_device():
+    project_id = fake.uuid4()
+    s = {**_make_session_json(project_id=project_id), "device": None}
+    responses.add(
+        responses.POST,
+        api_url("/v1/sessions"),
+        match=[json_params_matcher({"projectId": project_id})],
+        json=s,
+    )
+    result = Client("test").create_session(project_id=project_id)
+    assert result["project_id"] == project_id
+    assert result["device"] is None
+
+
+@responses.activate
+def test_get_sessions_without_a_device():
+    s = _make_session_json()
+    del s["device"]
+    responses.add(
+        responses.GET,
+        api_url("/v1/sessions"),
+        match=[query_string_matcher("hasDevice=false")],
+        json=[s],
+    )
+    result = Client("test").get_sessions(has_device=False)
+    assert result[0]["device"] is None
+
+
+@responses.activate
 def test_update_session():
     session_id = fake.uuid4()
     project_id = fake.uuid4()

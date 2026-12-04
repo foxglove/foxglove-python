@@ -1669,6 +1669,7 @@ class Client:
         session_key: Optional[str] = None,
         topic: Optional[str] = None,
         metadata_query: Optional[str] = None,
+        has_device: Optional[bool] = None,
     ):
         """Fetches recordings.
 
@@ -1693,6 +1694,8 @@ class Client:
         :param topic: Optionally filter responses to recordings containing this topic.
         :param metadata_query: Optionally filter recordings by metadata using the
             recordings search query syntax (e.g. "key:value").
+        :param has_device: Optionally filter recordings by whether they have a device.
+            False returns only recordings without a device.
         """
         all_params = {
             "deviceId": device_id,
@@ -1712,6 +1715,9 @@ class Client:
             "sessionKey": session_key,
             "topic": topic,
             "metadataQuery": metadata_query,
+            "hasDevice": (
+                bool_query_param(has_device) if has_device is not None else None
+            ),
         }
         response = self.__session.get(
             self.__url__("/v1/recordings"),
@@ -2980,7 +2986,8 @@ class Client:
             organizations if an existing device is not specified.
         session_id: ID of an existing session to associate the upload with.
         session_key: Key of a session to associate the upload with. If no session exists
-            with this key, a new session will be created using the provided device.
+            with this key, a new session will be created using the provided device, or
+            without a device if none is provided.
         """
         params = {
             "deviceId": device_id,
@@ -3026,6 +3033,7 @@ class Client:
         limit: Optional[int] = None,
         offset: Optional[int] = None,
         query: Optional[str] = None,
+        has_device: Optional[bool] = None,
     ):
         """Fetches sessions.
 
@@ -3044,6 +3052,8 @@ class Client:
         offset: Optionally offset the results by this many records.
         query: Optionally filter sessions on custom properties using a space-separated
             query string (e.g. "key:value").
+        has_device: Optionally filter sessions by whether they have a device.
+            False returns only sessions without a device.
         """
 
         all_params = {
@@ -3058,6 +3068,9 @@ class Client:
             "limit": limit,
             "offset": offset,
             "query": query,
+            "hasDevice": (
+                bool_query_param(has_device) if has_device is not None else None
+            ),
         }
         response = self.__session.get(
             self.__url__("/v1/sessions"),
@@ -3096,27 +3109,29 @@ class Client:
         key: Optional[str] = None,
         recording_ids: Optional[List[str]] = None,
         properties: Optional[Dict[str, Union[str, bool, float, int, List[str]]]] = None,
+        project_id: Optional[str] = None,
     ):
         """Creates a new session.
 
         device_id: The ID of the device to associate with the session.
-            If omitted, inferred from recording_ids.
+            If omitted, inferred from recording_ids. Omit both to create a session
+            without a device.
         key: An optional user-supplied identifier, unique within the project.
         recording_ids: IDs of recordings to associate with the new session.
-            All recordings must belong to the same device.
+            All recordings must belong to the same device, or all have no device.
         properties: Optional custom properties for the session.
             Each key must be defined as a custom property for your organization,
             and each value must be of the appropriate type.
+        project_id: The project for the session. Required to create a session with
+            no device and no recordings.
         """
-
-        if device_id is None and recording_ids is None:
-            raise RuntimeError("device_id or recording_ids must be provided")
 
         params = {
             "deviceId": device_id,
             "key": key,
             "recordingIds": recording_ids,
             "properties": properties,
+            "projectId": project_id,
         }
         response = self.__session.post(
             self.__url__("/v1/sessions"),
@@ -4099,7 +4114,7 @@ def _session_dict(session):
     return {
         "id": session["id"],
         "project_id": session["projectId"],
-        "device": session["device"],
+        "device": session.get("device"),
         "key": session.get("key"),
         "created_at": arrow.get(session["createdAt"]).datetime,
         "updated_at": arrow.get(session["updatedAt"]).datetime,

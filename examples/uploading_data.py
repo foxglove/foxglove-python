@@ -45,3 +45,13 @@ client.upload_data(
     callback=lambda size, progress: print(size, progress),
     project_id=project_id,
 )
+
+# Upload a simulation run without a device. A new session_key creates a session
+# without a device.
+client.upload_data(
+    filename="sim run 1",
+    data=mcap_data,
+    project_id=project_id,
+    session_key="sim-run-1",
+)
+sessions = client.get_sessions(project_id=project_id, has_device=False)

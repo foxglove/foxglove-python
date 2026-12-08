@@ -171,7 +171,7 @@ class ProgressBufferReader(IO[Any]):
 def json_or_raise(response: requests.Response):
     """
     Returns parsed JSON response, or raises if API returned an error.
-    For client errors (4xx), the server message is included.
+    Includes the server message for client errors and HTTP 503.
     """
     try:
         json = response.json()
@@ -182,6 +182,10 @@ def json_or_raise(response: requests.Response):
 
     if 400 <= response.status_code < 500 and isinstance(json, dict):
         response.reason = json.get("error", response.reason)
+    elif response.status_code == 503 and isinstance(json, dict):
+        message = json.get("error")
+        if isinstance(message, str) and message:
+            response.reason = message
 
     response.raise_for_status()
 
@@ -605,7 +609,7 @@ class Client:
         recording_key: Key of a recording to stream.
         replay_policy: Optional replay policy. "lastPerChannel" includes the most recent
             message on each channel from before ``start``, within ``replay_lookback_seconds``.
-        replay_lookback_seconds: How far before ``start`` to look for those messages.
+        replay_lookback_seconds: How far before ``start`` to look, in nonnegative whole seconds.
             Only used with ``replay_policy="lastPerChannel"``.
         """
         if topics is None:
@@ -668,8 +672,8 @@ class Client:
         :param replay_policy: Optional replay policy. "lastPerChannel" includes the most
             recent message on each channel from before ``start``, within
             ``replay_lookback_seconds``.
-        :param replay_lookback_seconds: How far before ``start`` to look for those
-            messages. Only used with ``replay_policy="lastPerChannel"``.
+        :param replay_lookback_seconds: How far before ``start`` to look, in nonnegative
+            whole seconds. Only used with ``replay_policy="lastPerChannel"``.
         """
         if id is None and key is None:
             raise RuntimeError("id or key must be provided")
@@ -708,6 +712,16 @@ class Client:
         replay_policy: Optional[str] = None,
         replay_lookback_seconds: Optional[float] = None,
     ) -> str:
+        if replay_lookback_seconds is not None:
+            if (
+                isinstance(replay_lookback_seconds, bool)
+                or replay_lookback_seconds < 0
+                or replay_lookback_seconds % 1 != 0
+            ):
+                raise ValueError(
+                    "replay_lookback_seconds must be a nonnegative whole number of seconds"
+                )
+            replay_lookback_seconds = int(replay_lookback_seconds)
         if topics is None:
             topics = []
         by_recording = recording_id is not None or recording_key is not None
@@ -822,7 +836,7 @@ class Client:
         recording_key: Key of a recording to download.
         replay_policy: Optional replay policy. "lastPerChannel" includes the most recent
             message on each channel from before ``start``, within ``replay_lookback_seconds``.
-        replay_lookback_seconds: How far before ``start`` to look for those messages.
+        replay_lookback_seconds: How far before ``start`` to look, in nonnegative whole seconds.
             Only used with ``replay_policy="lastPerChannel"``.
         """
         if topics is None:
@@ -2556,6 +2570,8 @@ class Client:
             its device that overlap it; later edits to the event or new imports do not change
             the episode. ``properties`` keys must be episode custom properties defined for your
             organization, with values of the matching type; multi-enum values are lists.
+        :raises requests.HTTPError: HTTP 402 means payment or additional credits are required.
+            HTTP 503 means the service is temporarily unavailable and the request may be retried.
         """
         serialized = []
         for index, episode in enumerate(episodes):

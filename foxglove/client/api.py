@@ -3257,6 +3257,7 @@ class Client:
 
         Identify the session by session_id or session_key. Supply project_id for
         multi-project organizations. Returns the manifest revision and items.
+        Each item has a recording_id, which is None when no ID is available.
         The API returns 404 when the session or manifest is missing.
         """
         identifier = _session_identifier_for_path(session_id, session_key)
@@ -3281,6 +3282,7 @@ class Client:
         multi-project organizations. Specify each item with a filename or a
         recording_key. Pass the current revision to replace a manifest, or None
         to create it. Returns the saved revision and items with import statuses.
+        Each item has a recording_id, which is None when no ID is available.
         The API returns 409 if the revision precondition fails.
         """
         identifier = _session_identifier_for_path(session_id, session_key)
@@ -4251,13 +4253,11 @@ def _session_manifest_items_json(items: Sequence[SessionManifestSelector]):
 def _session_manifest_dict(manifest):
     items = []
     for item in manifest["items"]:
-        result = {"status": item["status"]}
+        result = {"status": item["status"], "recording_id": item.get("recordingId")}
         if "filename" in item:
             result["filename"] = item["filename"]
         else:
             result["recording_key"] = item["recordingKey"]
-        if "recordingId" in item:
-            result["recording_id"] = item["recordingId"]
         items.append(result)
     return {"revision": manifest["revision"], "items": items}
 

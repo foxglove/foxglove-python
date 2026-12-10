@@ -380,7 +380,7 @@ def test_get_session_manifest_by_key():
     ) == {
         "revision": revision,
         "items": [
-            {"filename": "front.mcap", "status": "awaiting"},
+            {"filename": "front.mcap", "status": "awaiting", "recording_id": None},
             {
                 "recording_key": "run/rear",
                 "status": "complete",
@@ -417,7 +417,9 @@ def test_set_session_manifest(previous_revision):
         previous_revision=previous_revision,
     ) == {
         "revision": revision,
-        "items": [{"recording_key": "run/rear", "status": "pending"}],
+        "items": [
+            {"recording_key": "run/rear", "status": "pending", "recording_id": None}
+        ],
     }
 
 

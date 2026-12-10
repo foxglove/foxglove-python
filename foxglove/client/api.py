@@ -8,7 +8,18 @@ import warnings
 from enum import Enum
 from io import BytesIO
 from pathlib import Path
-from typing import IO, Any, Callable, Dict, List, Optional, TypeVar, Union, cast
+from typing import (
+    IO,
+    Any,
+    Callable,
+    Dict,
+    List,
+    Optional,
+    Sequence,
+    TypeVar,
+    Union,
+    cast,
+)
 
 import arrow
 import requests
@@ -16,10 +27,21 @@ from mcap.decoder import DecoderFactory
 from mcap.reader import make_reader
 from mcap.records import Schema as McapSchema
 from mcap.well_known import MessageEncoding
-from typing_extensions import Protocol
+from typing_extensions import Protocol, TypedDict
 
 from .pagination import Page
 from .dataset_download import download_episode, export_dataset
+
+
+class _SessionManifestFilename(TypedDict):
+    filename: str
+
+
+class _SessionManifestRecordingKey(TypedDict):
+    recording_key: str
+
+
+SessionManifestSelector = Union[_SessionManifestFilename, _SessionManifestRecordingKey]
 
 
 class _JsonDecoderFactory(DecoderFactory):
@@ -3114,6 +3136,7 @@ class Client:
         key: Optional[str] = None,
         recording_ids: Optional[List[str]] = None,
         properties: Optional[Dict[str, Union[str, bool, float, int, List[str]]]] = None,
+        manifest: Optional[Sequence[SessionManifestSelector]] = None,
         project_id: Optional[str] = None,
     ):
         """Creates a new session.
@@ -3127,6 +3150,9 @@ class Client:
         properties: Optional custom properties for the session.
             Each key must be defined as a custom property for your organization,
             and each value must be of the appropriate type.
+        manifest: Optional expected recordings, each specified as
+            `{"filename": "run.mcap"}` or `{"recording_key": "run"}`.
+            Use get_session_manifest to read their import statuses.
         project_id: The project for the session. Required to create a session with
             no device and no recordings.
         """
@@ -3136,6 +3162,11 @@ class Client:
             "key": key,
             "recordingIds": recording_ids,
             "properties": properties,
+            "manifest": (
+                {"items": _session_manifest_items_json(manifest)}
+                if manifest is not None
+                else None
+            ),
             "projectId": project_id,
         }
         response = self.__session.post(
@@ -3214,6 +3245,79 @@ class Client:
         )
 
         return json_or_raise(response)
+
+    def get_session_manifest(
+        self,
+        *,
+        session_id: Optional[str] = None,
+        session_key: Optional[str] = None,
+        project_id: Optional[str] = None,
+    ):
+        """Fetches a session's expected recordings and their import statuses.
+
+        Identify the session by session_id or session_key. Supply project_id for
+        multi-project organizations. Returns the manifest revision and items.
+        The API returns 404 when the session or manifest is missing.
+        """
+        identifier = _session_identifier_for_path(session_id, session_key)
+        response = self.__session.get(
+            self.__url__(f"/v1/sessions/{identifier}/manifest"),
+            params=without_nulls({"projectId": project_id}),
+        )
+        return _session_manifest_dict(json_or_raise(response))
+
+    def set_session_manifest(
+        self,
+        *,
+        items: Sequence[SessionManifestSelector],
+        previous_revision: Optional[str],
+        session_id: Optional[str] = None,
+        session_key: Optional[str] = None,
+        project_id: Optional[str] = None,
+    ):
+        """Creates or replaces a session's expected recordings.
+
+        Identify the session by session_id or session_key. Supply project_id for
+        multi-project organizations. Specify each item with a filename or a
+        recording_key. Pass the current revision to replace a manifest, or None
+        to create it. Returns the saved revision and items with import statuses.
+        The API returns 409 if the revision precondition fails.
+        """
+        identifier = _session_identifier_for_path(session_id, session_key)
+        response = self.__session.put(
+            self.__url__(f"/v1/sessions/{identifier}/manifest"),
+            params=without_nulls({"projectId": project_id}),
+            json={
+                "items": _session_manifest_items_json(items),
+                "previousRevision": previous_revision,
+            },
+        )
+        return _session_manifest_dict(json_or_raise(response))
+
+    def delete_session_manifest(
+        self,
+        *,
+        previous_revision: str,
+        session_id: Optional[str] = None,
+        session_key: Optional[str] = None,
+        project_id: Optional[str] = None,
+    ) -> None:
+        """Deletes a session's expected recording list.
+
+        Identify the session by session_id or session_key. Supply project_id for
+        multi-project organizations. Pass the current manifest revision as
+        previous_revision. The API returns 409 if the revision has changed.
+        Recordings stay associated with the session.
+        """
+        identifier = _session_identifier_for_path(session_id, session_key)
+        response = self.__session.delete(
+            self.__url__(f"/v1/sessions/{identifier}/manifest"),
+            params=without_nulls(
+                {"projectId": project_id, "previousRevision": previous_revision}
+            ),
+        )
+        if response.status_code != 204:
+            json_or_raise(response)
 
     def get_layouts(
         self,
@@ -4132,6 +4236,30 @@ def _session_dict(session):
         ),
         "recording_end": arrow.get(recording_end).datetime if recording_end else None,
     }
+
+
+def _session_manifest_items_json(items: Sequence[SessionManifestSelector]):
+    return [
+        {
+            "recordingKey" if key == "recording_key" else key: value
+            for key, value in item.items()
+        }
+        for item in items
+    ]
+
+
+def _session_manifest_dict(manifest):
+    items = []
+    for item in manifest["items"]:
+        result = {"status": item["status"]}
+        if "filename" in item:
+            result["filename"] = item["filename"]
+        else:
+            result["recording_key"] = item["recordingKey"]
+        if "recordingId" in item:
+            result["recording_id"] = item["recordingId"]
+        items.append(result)
+    return {"revision": manifest["revision"], "items": items}
 
 
 def _layout_dict(layout):

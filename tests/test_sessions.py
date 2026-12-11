@@ -2,6 +2,7 @@ import datetime
 from urllib.parse import quote
 
 import arrow
+import pytest
 import responses
 from faker import Faker
 from foxglove.client import Client
@@ -148,24 +149,33 @@ def test_get_session_by_key_quotes_path():
     assert result["project_id"] == project_id
 
 
+@pytest.mark.parametrize("with_manifest", [False, True])
 @responses.activate
-def test_create_session():
+def test_create_session(with_manifest):
     device_id = fake.uuid4()
     key = "test-session"
     props = {"vehicle": "truck", "active": True, "distance": 42.5}
     s = _make_session_json(device_id=device_id, key=key, properties=props)
+    body = {"deviceId": device_id, "key": key, "properties": props}
+    options = {}
+    if with_manifest:
+        options["manifest"] = [
+            {"filename": "run.mcap"},
+            {"recording_key": "run/rear"},
+        ]
+        body["manifest"] = {
+            "items": [{"filename": "run.mcap"}, {"recordingKey": "run/rear"}]
+        }
     responses.add(
         responses.POST,
         api_url("/v1/sessions"),
-        match=[
-            json_params_matcher(
-                {"deviceId": device_id, "key": key, "properties": props}
-            ),
-        ],
+        match=[json_params_matcher(body)],
         json=s,
     )
     client = Client("test")
-    result = client.create_session(device_id=device_id, key=key, properties=props)
+    result = client.create_session(
+        device_id=device_id, key=key, properties=props, **options
+    )
     assert result["key"] == key
     assert result["properties"] == props
 
@@ -343,3 +353,91 @@ def test_delete_session():
     client = Client("test")
     result = client.delete_session(session_id=session_id, project_id=project_id)
     assert result["id"] == session_id
+
+
+@responses.activate
+def test_get_session_manifest_by_key():
+    project_id = "prj_123"
+    revision = fake.uuid4()
+    responses.add(
+        responses.GET,
+        api_url("/v1/sessions/field%2Frun/manifest"),
+        match=[query_string_matcher(f"projectId={project_id}")],
+        json={
+            "revision": revision,
+            "items": [
+                {"filename": "front.mcap", "status": "awaiting"},
+                {
+                    "recordingKey": "run/rear",
+                    "status": "complete",
+                    "recordingId": "rec_123",
+                },
+            ],
+        },
+    )
+    assert Client("test").get_session_manifest(
+        session_key="field/run", project_id=project_id
+    ) == {
+        "revision": revision,
+        "items": [
+            {"filename": "front.mcap", "status": "awaiting", "recording_id": None},
+            {
+                "recording_key": "run/rear",
+                "status": "complete",
+                "recording_id": "rec_123",
+            },
+        ],
+    }
+
+
+@pytest.mark.parametrize("previous_revision", [None, fake.uuid4()])
+@responses.activate
+def test_set_session_manifest(previous_revision):
+    revision = fake.uuid4()
+    responses.add(
+        responses.PUT,
+        api_url("/v1/sessions/ses_123/manifest"),
+        match=[
+            query_string_matcher(""),
+            json_params_matcher(
+                {
+                    "items": [{"recordingKey": "run/rear"}],
+                    "previousRevision": previous_revision,
+                }
+            ),
+        ],
+        json={
+            "revision": revision,
+            "items": [{"recordingKey": "run/rear", "status": "pending"}],
+        },
+    )
+    assert Client("test").set_session_manifest(
+        session_id="ses_123",
+        items=[{"recording_key": "run/rear"}],
+        previous_revision=previous_revision,
+    ) == {
+        "revision": revision,
+        "items": [
+            {"recording_key": "run/rear", "status": "pending", "recording_id": None}
+        ],
+    }
+
+
+@responses.activate
+def test_delete_session_manifest():
+    revision = fake.uuid4()
+    project_id = "prj_123"
+    responses.add(
+        responses.DELETE,
+        api_url("/v1/sessions/ses_123/manifest"),
+        match=[
+            query_string_matcher(f"projectId={project_id}&previousRevision={revision}")
+        ],
+        status=204,
+    )
+    assert (
+        Client("test").delete_session_manifest(
+            session_id="ses_123", project_id=project_id, previous_revision=revision
+        )
+        is None
+    )

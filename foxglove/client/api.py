@@ -27,10 +27,38 @@ from mcap.decoder import DecoderFactory
 from mcap.reader import make_reader
 from mcap.records import Schema as McapSchema
 from mcap.well_known import MessageEncoding
-from typing_extensions import Protocol, TypedDict
+from typing_extensions import Protocol, Required, TypedDict
 
 from .pagination import Page
 from .dataset_download import download_episode, export_dataset
+
+
+class _EventFields(TypedDict, total=False):
+    device_id: str
+    device_name: str
+    recording_id: str
+    recording_key: str
+    session_id: str
+    session_key: str
+    metadata: Dict[str, str]
+    event_type_id: str
+
+
+class EventCreate(_EventFields, total=False):
+    """A new event in a batch. Specify one device, recording, or session."""
+
+    start: Required[datetime.datetime]
+    end: Optional[datetime.datetime]
+    properties: Dict[str, Union[str, bool, float, int, List[str]]]
+
+
+class EventUpdate(_EventFields, total=False):
+    """Changes to an existing event. Omit the resource to keep it unchanged."""
+
+    event_id: Required[str]
+    start: datetime.datetime
+    end: datetime.datetime
+    properties: Dict[str, Union[str, bool, float, int, List[str], None]]
 
 
 class _SessionManifestFilename(TypedDict):
@@ -283,16 +311,18 @@ class Client:
         event_type_id: Optional[str] = None,
     ):
         """
-        Creates an event on exactly one device, recording or session.
+        Creates an event on a device, recording, or session.
 
-        device_id: The id of the device associated with this event.
+        Specify exactly one resource. Use its ID, the device name, or the key
+        of the recording or session.
+
+        device_id: The ID of the device associated with this event.
         device_name: The name of the device associated with this event.
         recording_id, recording_key: Recording ID or key.
         session_id, session_key: Session ID or key.
         project_id: Project to disambiguate a name or key shared across projects.
         start: The event start time.
-        end: The event end time. If not provided, an instantaneous event (with end == start)
-            is created.
+        end: The event end time. Pass None to create an instantaneous event.
         metadata: Optional metadata attached to the event.
         properties: Optional custom properties for the event.
             Each key must be defined as a custom property for your organization,
@@ -337,11 +367,13 @@ class Client:
         event_type_id: Optional[str] = None,
     ):
         """
-        Updates an existing event. To move it within its project, supply one of
-        device_id, device_name, recording_id, recording_key, session_id or session_key.
-        Omit all six to keep the current resource.
+        Updates an existing event.
 
-        event_id: The id of the event to update.
+        To move the event within its project, specify one of device_id, device_name,
+        recording_id, recording_key, session_id, or session_key. Omit these arguments
+        to keep the event on its current resource.
+
+        event_id: The ID of the event to update.
         start: New event start time.
         end: New event end time.
         metadata: An object with user-defined string keys and string values.
@@ -379,19 +411,26 @@ class Client:
         self,
         *,
         project_id: str,
-        create: Sequence[Dict[str, Any]] = (),
-        update: Sequence[Dict[str, Any]] = (),
+        create: Sequence[EventCreate] = (),
+        update: Sequence[EventUpdate] = (),
         delete: Sequence[str] = (),
     ):
-        """Apply 1–50 event mutations in one project atomically.
+        """Applies up to 50 event changes in a single transaction.
 
-        Pass create_event arguments (omit project_id), update_event arguments
-        including event_id, and event IDs to delete. A create with no end is
-        instantaneous. A failed operation rolls back the entire batch. The client
-        never splits a batch or retries individual operations.
+        project_id: The project that contains all events in the batch.
+        create: Events to create. Each entry requires a start time and one
+            device, recording, or session. Omit end for an instantaneous event.
+        update: Changes to existing events. Each entry requires an event_id.
+            Set a property to None to remove it.
+        delete: IDs of events to delete.
 
-        Returns created and updated events and deleted ID objects. Server errors
-        raise requests.HTTPError with the API error message.
+        Supply at least one change. The limit applies to all three lists combined.
+        If the API rejects a change, it rolls back the entire batch and the
+        client raises requests.HTTPError.
+
+        Returns a dictionary with three lists. The created and updated lists
+        contain event dictionaries. Each entry in deleted contains only the
+        event ID, for example {"id": "evt_123"}.
         """
         if isinstance(delete, str) or any(not event_id.strip() for event_id in delete):
             raise ValueError("Pass a sequence of non-empty event IDs to delete")
@@ -470,12 +509,14 @@ class Client:
         """
         Retrieves events.
 
-        device_id: Id of the device associated with the events.
+        device_id: ID of the device associated with the events.
         device_name: Name of the device associated with the events.
         recording_id: Events on this recording and overlapping device events.
-        session_id: Events on this session, its recordings and overlapping device events.
-        resource_type: Restrict results to direct attachments of type "device",
-            "recording" or "session".
+        session_id: Events on this session and its recordings, plus device events
+            that overlap those recordings.
+        resource_type: Filter by "device", "recording", or "session". For example,
+            set session_id and resource_type="session" to retrieve only events
+            attached directly to that session.
         sort_by: Optionally sort records by this field name (e.g. "device_id").
         sort_order: Optionally specify the sort order, either "asc" or "desc".
         limit: Optionally limit the number of records returned.

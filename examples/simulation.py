@@ -1,7 +1,11 @@
-"""Run with FOXGLOVE_API_KEY set to an organization key with session read/create,
-recording upload and event create permissions. Define string session properties
-software_version, scenario and result first. Use a new run key and input files
-with distinct names. Supply the failure times from the simulation clock in UTC.
+r"""Upload recordings from a simulation run and annotate three failures.
+
+Set FOXGLOVE_API_KEY to an organization API key that can create and read
+sessions, upload recordings, and create events. Define three string properties
+for sessions in your organization (software_version, scenario, and result).
+
+Use a new session key and files with distinct names. Supply the UTC times of
+the collision, lane departure, and planner timeout in that order.
 
 python examples/simulation.py prj_1 nightly-481-scenario-42 front.mcap rear.mcap \
     --times 2026-01-01T00:00:01Z 2026-01-01T00:00:02Z 2026-01-01T00:00:03Z
@@ -18,7 +22,9 @@ from foxglove.client import Client
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("project_id")
     parser.add_argument("key")
     parser.add_argument("files", nargs="+", type=Path)

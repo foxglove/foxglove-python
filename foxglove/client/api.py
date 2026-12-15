@@ -271,6 +271,10 @@ class Client:
         *,
         device_id: Optional[str] = None,
         device_name: Optional[str] = None,
+        recording_id: Optional[str] = None,
+        recording_key: Optional[str] = None,
+        session_id: Optional[str] = None,
+        session_key: Optional[str] = None,
         project_id: Optional[str] = None,
         start: datetime.datetime,
         end: Optional[datetime.datetime],
@@ -279,12 +283,13 @@ class Client:
         event_type_id: Optional[str] = None,
     ):
         """
-        Creates a new event.
+        Creates an event on exactly one device, recording or session.
 
         device_id: The id of the device associated with this event.
         device_name: The name of the device associated with this event.
-        project_id: Optional Project to associate with this event.
-            Required when `device_name` is shared across projects.
+        recording_id, recording_key: Recording ID or key.
+        session_id, session_key: Session ID or key.
+        project_id: Project to disambiguate a name or key shared across projects.
         start: The event start time.
         end: The event end time. If not provided, an instantaneous event (with end == start)
             is created.
@@ -296,35 +301,33 @@ class Client:
         event_type_id: Optional Event Type ID for the event.
             If provided the event's custom properties must conform to the Event Type's schema.
         """
-        if metadata is None:
-            metadata = {}
-        if end is None:
-            end = start
-        if device_id is None and device_name is None:
-            raise RuntimeError(
-                "device_id or device_name must be provided to create_event"
-            )
-        params = {
-            "deviceId": device_id,
-            "deviceName": device_name,
-            "projectId": project_id,
-            "start": start.astimezone().isoformat(),
-            "end": end.astimezone().isoformat(),
-            "metadata": metadata,
-            "properties": properties,
-            "eventTypeId": event_type_id,
-        }
-        response = self.__session.post(
-            self.__url__("/v1/events"),
-            json={k: v for k, v in params.items() if v is not None},
+        params = _event_mutation(
+            project_id=project_id,
+            device_id=device_id,
+            device_name=device_name,
+            recording_id=recording_id,
+            recording_key=recording_key,
+            session_id=session_id,
+            session_key=session_key,
+            start=start,
+            end=end,
+            metadata=metadata,
+            properties=properties,
+            event_type_id=event_type_id,
         )
-
+        response = self.__session.post(self.__url__("/v1/events"), json=params)
         return _event_dict(json_or_raise(response))
 
     def update_event(
         self,
         *,
         event_id: str,
+        device_id: Optional[str] = None,
+        device_name: Optional[str] = None,
+        recording_id: Optional[str] = None,
+        recording_key: Optional[str] = None,
+        session_id: Optional[str] = None,
+        session_key: Optional[str] = None,
         start: Optional[datetime.datetime] = None,
         end: Optional[datetime.datetime] = None,
         metadata: Optional[Dict[str, str]] = None,
@@ -334,7 +337,9 @@ class Client:
         event_type_id: Optional[str] = None,
     ):
         """
-        Updates an existing event.
+        Updates an existing event. To move it within its project, supply one of
+        device_id, device_name, recording_id, recording_key, session_id or session_key.
+        Omit all six to keep the current resource.
 
         event_id: The id of the event to update.
         start: New event start time.
@@ -350,21 +355,73 @@ class Client:
             Must conform to the event_type_id schema if provided.
         event_type_id: New Event Type ID for the event.
         """
-        params = {
-            "start": start.astimezone().isoformat() if start else None,
-            "end": end.astimezone().isoformat() if end else None,
-            # allow sending {} for metadata or properties
-            "metadata": metadata if metadata is not None else None,
-            "properties": properties if properties is not None else None,
-            # allow sending "" to unset the event_type_id
-            "eventTypeId": event_type_id if event_type_id is not None else None,
-        }
-        response = self.__session.patch(
-            self.__url__(f"/v1/events/{event_id}"),
-            json=without_nulls(params),
+        params = _event_mutation(
+            event_id=event_id,
+            device_id=device_id,
+            device_name=device_name,
+            recording_id=recording_id,
+            recording_key=recording_key,
+            session_id=session_id,
+            session_key=session_key,
+            start=start,
+            end=end,
+            metadata=metadata,
+            properties=properties,
+            event_type_id=event_type_id,
         )
-
+        params.pop("id")
+        response = self.__session.patch(
+            self.__url__(f"/v1/events/{event_id}"), json=params
+        )
         return _event_dict(json_or_raise(response))
+
+    def batch_events(
+        self,
+        *,
+        project_id: str,
+        create: Sequence[Dict[str, Any]] = (),
+        update: Sequence[Dict[str, Any]] = (),
+        delete: Sequence[str] = (),
+    ):
+        """Apply 1–50 event mutations in one project atomically.
+
+        Pass create_event arguments (omit project_id), update_event arguments
+        including event_id, and event IDs to delete. A create with no end is
+        instantaneous. A failed operation rolls back the entire batch. The client
+        never splits a batch or retries individual operations.
+
+        Returns created and updated events and deleted ID objects. Server errors
+        raise requests.HTTPError with the API error message.
+        """
+        if isinstance(delete, str) or any(not event_id.strip() for event_id in delete):
+            raise ValueError("Pass a sequence of non-empty event IDs to delete")
+        if not 1 <= len(create) + len(update) + len(delete) <= 50:
+            raise ValueError("A batch must contain between 1 and 50 event mutations")
+        if any("event_id" in item or "project_id" in item for item in create):
+            raise ValueError("Batch creates inherit project_id and cannot set event_id")
+        if any(
+            not (item.get("event_id") or "").strip() or "project_id" in item
+            for item in update
+        ):
+            raise ValueError("Batch updates require event_id and inherit project_id")
+        ids = [item["event_id"] for item in update] + list(delete)
+        if len(set(ids)) != len(ids):
+            raise ValueError("An event may only be updated or deleted once per batch")
+        body: Dict[str, Any] = {"projectId": project_id}
+        if create:
+            body["create"] = [_event_mutation(**item) for item in create]
+        if update:
+            body["update"] = [_event_mutation(**item) for item in update]
+        if delete:
+            body["delete"] = [{"id": event_id} for event_id in delete]
+        result = json_or_raise(
+            self.__session.post(self.__url__("/v1/events/batch"), json=body)
+        )
+        return {
+            "created": [_event_dict(event) for event in result["created"]],
+            "updated": [_event_dict(event) for event in result["updated"]],
+            "deleted": result["deleted"],
+        }
 
     def delete_event(
         self,
@@ -393,6 +450,9 @@ class Client:
         *,
         device_id: Optional[str] = None,
         device_name: Optional[str] = None,
+        recording_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        resource_type: Optional[str] = None,
         sort_by: Optional[str] = None,
         sort_order: Optional[str] = None,
         limit: Optional[int] = None,
@@ -412,6 +472,10 @@ class Client:
 
         device_id: Id of the device associated with the events.
         device_name: Name of the device associated with the events.
+        recording_id: Events on this recording and overlapping device events.
+        session_id: Events on this session, its recordings and overlapping device events.
+        resource_type: Restrict results to direct attachments of type "device",
+            "recording" or "session".
         sort_by: Optionally sort records by this field name (e.g. "device_id").
         sort_order: Optionally specify the sort order, either "asc" or "desc".
         limit: Optionally limit the number of records returned.
@@ -429,7 +493,21 @@ class Client:
         query_fields: Optionally specify which fields `query` filters on:
             "metadata" (the default) and/or "properties".
         """
+        if (
+            sum(
+                (
+                    device_id is not None or device_name is not None,
+                    recording_id is not None,
+                    session_id is not None,
+                )
+            )
+            > 1
+        ):
+            raise ValueError("Choose only one device, recording or session filter")
         params = {
+            "sessionId": session_id,
+            "recordingId": recording_id,
+            "resourceType": resource_type,
             "deviceId": device_id,
             "deviceName": device_name,
             "sortBy": camelize(sort_by),
@@ -4164,10 +4242,67 @@ def _lake_file_dict(lake_file):
     }
 
 
+def _event_mutation(
+    *,
+    event_id: Optional[str] = None,
+    project_id: Optional[str] = None,
+    device_id: Optional[str] = None,
+    device_name: Optional[str] = None,
+    recording_id: Optional[str] = None,
+    recording_key: Optional[str] = None,
+    session_id: Optional[str] = None,
+    session_key: Optional[str] = None,
+    start: Optional[datetime.datetime] = None,
+    end: Optional[datetime.datetime] = None,
+    metadata: Optional[Dict[str, str]] = None,
+    properties: Optional[Dict[str, Any]] = None,
+    event_type_id: Optional[str] = None,
+):
+    target = without_nulls(
+        {
+            "deviceId": device_id,
+            "deviceName": device_name,
+            "recordingId": recording_id,
+            "recordingKey": recording_key,
+            "sessionId": session_id,
+            "sessionKey": session_key,
+        }
+    )
+    if len(target) > 1 or any(not value.strip() for value in target.values()):
+        raise ValueError("Specify one non-empty device, recording or session selector")
+    if event_id is None:
+        if not target:
+            raise ValueError(
+                "Creating an event requires a device, recording or session"
+            )
+        if start is None:
+            raise ValueError("Creating an event requires a start time")
+        if end is None:
+            end = start
+        if metadata is None:
+            metadata = {}
+    return without_nulls(
+        {
+            **target,
+            "id": event_id,
+            "projectId": project_id,
+            "start": start.astimezone().isoformat() if start else None,
+            "end": end.astimezone().isoformat() if end else None,
+            "metadata": metadata,
+            "properties": properties,
+            "eventTypeId": event_type_id,
+        }
+    )
+
+
 def _event_dict(json_event):
     return {
         "id": json_event["id"],
         "device_id": json_event.get("deviceId"),
+        "recording_id": json_event.get("recordingId"),
+        "recording": json_event.get("recording"),
+        "session_id": json_event.get("sessionId"),
+        "session": json_event.get("session"),
         "device": json_event.get("device"),
         "start": arrow.get(json_event["start"]).datetime,
         "end": arrow.get(json_event["end"]).datetime,

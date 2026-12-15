@@ -1,6 +1,8 @@
 import time
 import datetime
 
+import pytest
+import requests
 import responses
 from faker import Faker
 from foxglove.client import Client
@@ -360,3 +362,147 @@ def test_get_events_with_filters():
         query_fields=["metadata", "properties"],
     )
     assert events == []
+
+
+def resource_event(**target):
+    now = "2026-01-01T00:00:00Z"
+    return dict(
+        id="evt_1",
+        start=now,
+        end=now,
+        createdAt=now,
+        updatedAt=now,
+        metadata={},
+        **target,
+    )
+
+
+@responses.activate
+def test_session_event_moves_to_recording():
+    client = Client("test")
+    start = datetime.datetime.now().astimezone()
+    session = {"id": "ses_1", "key": "run-42"}
+    recording = {"id": "rec_1", "path": "front.mcap", "key": None}
+    responses.post(
+        api_url("/v1/events"),
+        match=[
+            json_params_matcher(
+                {
+                    "projectId": "prj_1",
+                    "sessionKey": "run-42",
+                    "start": start.isoformat(),
+                    "end": start.isoformat(),
+                    "metadata": {},
+                }
+            )
+        ],
+        json=resource_event(sessionId="ses_1", session=session),
+    )
+    event = client.create_event(
+        project_id="prj_1", session_key="run-42", start=start, end=None
+    )
+    assert event["device"] is None
+    assert event["session"] == session
+    assert event["session_id"] == "ses_1"
+
+    moved = resource_event(recordingId="rec_1", recording=recording)
+    responses.patch(
+        api_url("/v1/events/evt_1"),
+        match=[json_params_matcher({"recordingKey": "front"})],
+        json=moved,
+    )
+    event = client.update_event(event_id=event["id"], recording_key="front")
+    assert event["recording"] == recording
+    assert event["recording_id"] == "rec_1"
+    assert event["session"] is None
+    responses.get(
+        api_url("/v1/events"),
+        match=[query_param_matcher({"recordingId": "rec_1"})],
+        json=[moved],
+    )
+    assert client.get_events(recording_id="rec_1") == [event]
+    responses.get(
+        api_url("/v1/events"),
+        match=[query_param_matcher({"sessionId": "ses_1", "resourceType": "session"})],
+        json=[],
+    )
+    assert client.get_events(session_id="ses_1", resource_type="session") == []
+
+
+@responses.activate
+def test_mixed_event_batch():
+    start = datetime.datetime.now().astimezone()
+    responses.post(
+        api_url("/v1/events/batch"),
+        match=[
+            json_params_matcher(
+                {
+                    "projectId": "prj_1",
+                    "create": [
+                        {
+                            "sessionId": "ses_1",
+                            "start": start.isoformat(),
+                            "end": start.isoformat(),
+                            "metadata": {},
+                        }
+                    ],
+                    "update": [
+                        {
+                            "id": "evt_2",
+                            "recordingId": "rec_1",
+                            "properties": {"note": None},
+                        }
+                    ],
+                    "delete": [{"id": "evt_3"}],
+                }
+            )
+        ],
+        json={
+            "created": [resource_event(sessionId="ses_1")],
+            "updated": [{**resource_event(recordingId="rec_1"), "id": "evt_2"}],
+            "deleted": [{"id": "evt_3"}],
+        },
+    )
+    result = Client("test").batch_events(
+        project_id="prj_1",
+        create=[{"session_id": "ses_1", "start": start}],
+        update=[
+            {"event_id": "evt_2", "recording_id": "rec_1", "properties": {"note": None}}
+        ],
+        delete=["evt_3"],
+    )
+    assert result["created"][0]["session_id"] == "ses_1"
+    assert result["updated"][0]["recording_id"] == "rec_1"
+    assert result["deleted"] == [{"id": "evt_3"}]
+
+
+@responses.activate
+def test_invalid_event_mutations():
+    client = Client("test")
+    with pytest.raises(ValueError, match="selector"):
+        client.update_event(event_id="evt_1", device_id="dev_1", session_id="ses_1")
+    with pytest.raises(ValueError, match="selector"):
+        client.batch_events(
+            project_id="prj_1", create=[{"session_key": "run", "recording_id": "rec_1"}]
+        )
+    with pytest.raises(ValueError, match="once"):
+        client.batch_events(
+            project_id="prj_1", update=[{"event_id": "evt_1"}], delete=["evt_1"]
+        )
+    with pytest.raises(ValueError, match="50"):
+        client.batch_events(
+            project_id="prj_1", delete=["evt_1"] * 50, update=[{"event_id": "evt_2"}]
+        )
+    assert not responses.calls
+
+
+@responses.activate
+def test_batch_failure_is_reported_without_retry():
+    responses.post(
+        api_url("/v1/events/batch"), status=409, json={"error": "Batch conflicted"}
+    )
+    with pytest.raises(requests.HTTPError, match="Batch conflicted"):
+        Client("test").batch_events(
+            project_id="prj_1", delete=[f"evt_{i}" for i in range(50)]
+        )
+    assert len(responses.calls) == 1

@@ -8,7 +8,18 @@ import warnings
 from enum import Enum
 from io import BytesIO
 from pathlib import Path
-from typing import IO, Any, Callable, Dict, List, Optional, TypeVar, Union, cast
+from typing import (
+    IO,
+    Any,
+    Callable,
+    Dict,
+    List,
+    Optional,
+    Sequence,
+    TypeVar,
+    Union,
+    cast,
+)
 
 import arrow
 import requests
@@ -16,10 +27,21 @@ from mcap.decoder import DecoderFactory
 from mcap.reader import make_reader
 from mcap.records import Schema as McapSchema
 from mcap.well_known import MessageEncoding
-from typing_extensions import Protocol
+from typing_extensions import Protocol, TypedDict
 
 from .pagination import Page
 from .dataset_download import download_episode, export_dataset
+
+
+class _SessionManifestFilename(TypedDict):
+    filename: str
+
+
+class _SessionManifestRecordingKey(TypedDict):
+    recording_key: str
+
+
+SessionManifestSelector = Union[_SessionManifestFilename, _SessionManifestRecordingKey]
 
 
 class _JsonDecoderFactory(DecoderFactory):
@@ -171,7 +193,7 @@ class ProgressBufferReader(IO[Any]):
 def json_or_raise(response: requests.Response):
     """
     Returns parsed JSON response, or raises if API returned an error.
-    For client errors (4xx), the server message is included.
+    Includes the server message for client errors and HTTP 503.
     """
     try:
         json = response.json()
@@ -182,6 +204,10 @@ def json_or_raise(response: requests.Response):
 
     if 400 <= response.status_code < 500 and isinstance(json, dict):
         response.reason = json.get("error", response.reason)
+    elif response.status_code == 503 and isinstance(json, dict):
+        message = json.get("error")
+        if isinstance(message, str) and message:
+            response.reason = message
 
     response.raise_for_status()
 
@@ -605,7 +631,7 @@ class Client:
         recording_key: Key of a recording to stream.
         replay_policy: Optional replay policy. "lastPerChannel" includes the most recent
             message on each channel from before ``start``, within ``replay_lookback_seconds``.
-        replay_lookback_seconds: How far before ``start`` to look for those messages.
+        replay_lookback_seconds: How far before ``start`` to look, in nonnegative whole seconds.
             Only used with ``replay_policy="lastPerChannel"``.
         """
         if topics is None:
@@ -668,8 +694,8 @@ class Client:
         :param replay_policy: Optional replay policy. "lastPerChannel" includes the most
             recent message on each channel from before ``start``, within
             ``replay_lookback_seconds``.
-        :param replay_lookback_seconds: How far before ``start`` to look for those
-            messages. Only used with ``replay_policy="lastPerChannel"``.
+        :param replay_lookback_seconds: How far before ``start`` to look, in nonnegative
+            whole seconds. Only used with ``replay_policy="lastPerChannel"``.
         """
         if id is None and key is None:
             raise RuntimeError("id or key must be provided")
@@ -708,6 +734,16 @@ class Client:
         replay_policy: Optional[str] = None,
         replay_lookback_seconds: Optional[float] = None,
     ) -> str:
+        if replay_lookback_seconds is not None:
+            if (
+                isinstance(replay_lookback_seconds, bool)
+                or replay_lookback_seconds < 0
+                or replay_lookback_seconds % 1 != 0
+            ):
+                raise ValueError(
+                    "replay_lookback_seconds must be a nonnegative whole number of seconds"
+                )
+            replay_lookback_seconds = int(replay_lookback_seconds)
         if topics is None:
             topics = []
         by_recording = recording_id is not None or recording_key is not None
@@ -822,7 +858,7 @@ class Client:
         recording_key: Key of a recording to download.
         replay_policy: Optional replay policy. "lastPerChannel" includes the most recent
             message on each channel from before ``start``, within ``replay_lookback_seconds``.
-        replay_lookback_seconds: How far before ``start`` to look for those messages.
+        replay_lookback_seconds: How far before ``start`` to look, in nonnegative whole seconds.
             Only used with ``replay_policy="lastPerChannel"``.
         """
         if topics is None:
@@ -2556,6 +2592,8 @@ class Client:
             its device that overlap it; later edits to the event or new imports do not change
             the episode. ``properties`` keys must be episode custom properties defined for your
             organization, with values of the matching type; multi-enum values are lists.
+        :raises requests.HTTPError: HTTP 402 means payment or additional credits are required.
+            HTTP 503 means the service is temporarily unavailable and the request may be retried.
         """
         serialized = []
         for index, episode in enumerate(episodes):
@@ -2980,7 +3018,8 @@ class Client:
             organizations if an existing device is not specified.
         session_id: ID of an existing session to associate the upload with.
         session_key: Key of a session to associate the upload with. If no session exists
-            with this key, a new session will be created using the provided device.
+            with this key, a new session will be created using the provided device, or
+            without a device if none is provided.
         """
         params = {
             "deviceId": device_id,
@@ -3030,7 +3069,8 @@ class Client:
         """Fetches sessions.
 
         project_id: Optionally filter sessions by this project ID.
-        device_id: Optionally filter sessions by this device ID.
+        device_id: Optionally filter sessions by this device ID. Pass an empty string
+            to return only sessions without a device.
         device_name: Optionally filter sessions by this device name.
         key_matches: Optionally filter sessions by partially matching on this key.
         start: Optionally specify the start of an inclusive time range.
@@ -3096,27 +3136,38 @@ class Client:
         key: Optional[str] = None,
         recording_ids: Optional[List[str]] = None,
         properties: Optional[Dict[str, Union[str, bool, float, int, List[str]]]] = None,
+        manifest: Optional[Sequence[SessionManifestSelector]] = None,
+        project_id: Optional[str] = None,
     ):
         """Creates a new session.
 
         device_id: The ID of the device to associate with the session.
-            If omitted, inferred from recording_ids.
+            If omitted, inferred from recording_ids. Omit both to create a session
+            without a device.
         key: An optional user-supplied identifier, unique within the project.
         recording_ids: IDs of recordings to associate with the new session.
-            All recordings must belong to the same device.
+            All recordings must belong to the same device, or all have no device.
         properties: Optional custom properties for the session.
             Each key must be defined as a custom property for your organization,
             and each value must be of the appropriate type.
+        manifest: Optional expected recordings, each specified as
+            `{"filename": "run.mcap"}` or `{"recording_key": "run"}`.
+            Use get_session_manifest to read their import statuses.
+        project_id: The project for the session. Required to create a session with
+            no device and no recordings.
         """
-
-        if device_id is None and recording_ids is None:
-            raise RuntimeError("device_id or recording_ids must be provided")
 
         params = {
             "deviceId": device_id,
             "key": key,
             "recordingIds": recording_ids,
             "properties": properties,
+            "manifest": (
+                {"items": _session_manifest_items_json(manifest)}
+                if manifest is not None
+                else None
+            ),
+            "projectId": project_id,
         }
         response = self.__session.post(
             self.__url__("/v1/sessions"),
@@ -3194,6 +3245,81 @@ class Client:
         )
 
         return json_or_raise(response)
+
+    def get_session_manifest(
+        self,
+        *,
+        session_id: Optional[str] = None,
+        session_key: Optional[str] = None,
+        project_id: Optional[str] = None,
+    ):
+        """Fetches a session's expected recordings and their import statuses.
+
+        Identify the session by session_id or session_key. Supply project_id for
+        multi-project organizations. Returns the manifest revision and items.
+        Each item has a recording_id, which is None when no ID is available.
+        The API returns 404 when the session or manifest is missing.
+        """
+        identifier = _session_identifier_for_path(session_id, session_key)
+        response = self.__session.get(
+            self.__url__(f"/v1/sessions/{identifier}/manifest"),
+            params=without_nulls({"projectId": project_id}),
+        )
+        return _session_manifest_dict(json_or_raise(response))
+
+    def set_session_manifest(
+        self,
+        *,
+        items: Sequence[SessionManifestSelector],
+        previous_revision: Optional[str],
+        session_id: Optional[str] = None,
+        session_key: Optional[str] = None,
+        project_id: Optional[str] = None,
+    ):
+        """Creates or replaces a session's expected recordings.
+
+        Identify the session by session_id or session_key. Supply project_id for
+        multi-project organizations. Specify each item with a filename or a
+        recording_key. Pass the current revision to replace a manifest, or None
+        to create it. Returns the saved revision and items with import statuses.
+        Each item has a recording_id, which is None when no ID is available.
+        The API returns 409 if the revision precondition fails.
+        """
+        identifier = _session_identifier_for_path(session_id, session_key)
+        response = self.__session.put(
+            self.__url__(f"/v1/sessions/{identifier}/manifest"),
+            params=without_nulls({"projectId": project_id}),
+            json={
+                "items": _session_manifest_items_json(items),
+                "previousRevision": previous_revision,
+            },
+        )
+        return _session_manifest_dict(json_or_raise(response))
+
+    def delete_session_manifest(
+        self,
+        *,
+        previous_revision: str,
+        session_id: Optional[str] = None,
+        session_key: Optional[str] = None,
+        project_id: Optional[str] = None,
+    ) -> None:
+        """Deletes a session's expected recording list.
+
+        Identify the session by session_id or session_key. Supply project_id for
+        multi-project organizations. Pass the current manifest revision as
+        previous_revision. The API returns 409 if the revision has changed.
+        Recordings stay associated with the session.
+        """
+        identifier = _session_identifier_for_path(session_id, session_key)
+        response = self.__session.delete(
+            self.__url__(f"/v1/sessions/{identifier}/manifest"),
+            params=without_nulls(
+                {"projectId": project_id, "previousRevision": previous_revision}
+            ),
+        )
+        if response.status_code != 204:
+            json_or_raise(response)
 
     def get_layouts(
         self,
@@ -4101,7 +4227,7 @@ def _session_dict(session):
     return {
         "id": session["id"],
         "project_id": session["projectId"],
-        "device": session["device"],
+        "device": session.get("device"),
         "key": session.get("key"),
         "created_at": arrow.get(session["createdAt"]).datetime,
         "updated_at": arrow.get(session["updatedAt"]).datetime,
@@ -4114,6 +4240,28 @@ def _session_dict(session):
         ),
         "recording_end": arrow.get(recording_end).datetime if recording_end else None,
     }
+
+
+def _session_manifest_items_json(items: Sequence[SessionManifestSelector]):
+    return [
+        {
+            "recordingKey" if key == "recording_key" else key: value
+            for key, value in item.items()
+        }
+        for item in items
+    ]
+
+
+def _session_manifest_dict(manifest):
+    items = []
+    for item in manifest["items"]:
+        result = {"status": item["status"], "recording_id": item.get("recordingId")}
+        if "filename" in item:
+            result["filename"] = item["filename"]
+        else:
+            result["recording_key"] = item["recordingKey"]
+        items.append(result)
+    return {"revision": manifest["revision"], "items": items}
 
 
 def _layout_dict(layout):

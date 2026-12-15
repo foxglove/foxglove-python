@@ -14,13 +14,14 @@ from .api_url import api_url
 fake = Faker()
 
 
+@pytest.mark.parametrize("status", [403, 503])
 @responses.activate
-def test_error_reason():
+def test_error_reason(status):
     reason = fake.text()
     responses.add(
         responses.GET,
         api_url("/v1/data/coverage"),
-        status=403,
+        status=status,
         json={"error": reason},
     )
     client = Client("test")

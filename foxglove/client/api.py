@@ -329,7 +329,8 @@ class Client:
         session_id, session_key: Session ID or key.
         project_id: Project to disambiguate a name or key shared across projects.
         start: The event start time.
-        end: The event end time. Pass None to create an instantaneous event.
+        end: The event end time. If not provided, an instantaneous event (with end == start)
+            is created.
         metadata: Optional metadata attached to the event.
         properties: Optional custom properties for the event.
             Each key must be defined as a custom property for your organization,

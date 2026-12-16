@@ -2,7 +2,6 @@ import time
 import datetime
 
 import pytest
-import requests
 import responses
 from faker import Faker
 from foxglove.client import Client
@@ -457,81 +456,10 @@ def test_invalid_event_filters():
 
 
 @responses.activate
-def test_mixed_event_batch():
-    start = datetime.datetime.now().astimezone()
-    responses.post(
-        api_url("/v1/events/batch"),
-        match=[
-            json_params_matcher(
-                {
-                    "projectId": "prj_1",
-                    "create": [
-                        {
-                            "sessionId": "ses_1",
-                            "start": start.isoformat(),
-                            "end": start.isoformat(),
-                            "metadata": {},
-                        }
-                    ],
-                    "update": [
-                        {
-                            "id": "evt_2",
-                            "recordingId": "rec_1",
-                            "properties": {"note": None},
-                        }
-                    ],
-                    "delete": [{"id": "evt_3"}],
-                }
-            )
-        ],
-        json={
-            "created": [resource_event(sessionId="ses_1")],
-            "updated": [{**resource_event(recordingId="rec_1"), "id": "evt_2"}],
-            "deleted": [{"id": "evt_3"}],
-        },
-    )
-    result = Client("test").batch_events(
-        project_id="prj_1",
-        create=[{"session_id": "ses_1", "start": start}],
-        update=[
-            {"event_id": "evt_2", "recording_id": "rec_1", "properties": {"note": None}}
-        ],
-        delete=["evt_3"],
-    )
-    assert result["created"][0]["session_id"] == "ses_1"
-    assert result["updated"][0]["recording_id"] == "rec_1"
-    assert result["deleted"] == [{"id": "evt_3"}]
-
-
-@responses.activate
 def test_invalid_event_mutations():
     client = Client("test")
     with pytest.raises(RuntimeError):
         client.create_event(start=datetime.datetime.now(), end=None)
     with pytest.raises(ValueError, match="selector"):
         client.update_event(event_id="evt_1", device_id="dev_1", session_id="ses_1")
-    with pytest.raises(ValueError, match="selector"):
-        client.batch_events(
-            project_id="prj_1", create=[{"session_key": "run", "recording_id": "rec_1"}]
-        )
-    with pytest.raises(ValueError, match="once"):
-        client.batch_events(
-            project_id="prj_1", update=[{"event_id": "evt_1"}], delete=["evt_1"]
-        )
-    with pytest.raises(ValueError, match="50"):
-        client.batch_events(
-            project_id="prj_1", delete=["evt_1"] * 50, update=[{"event_id": "evt_2"}]
-        )
     assert not responses.calls
-
-
-@responses.activate
-def test_batch_failure_is_reported_without_retry():
-    responses.post(
-        api_url("/v1/events/batch"), status=409, json={"error": "Batch conflicted"}
-    )
-    with pytest.raises(requests.HTTPError, match="Batch conflicted"):
-        Client("test").batch_events(
-            project_id="prj_1", delete=[f"evt_{i}" for i in range(50)]
-        )
-    assert len(responses.calls) == 1

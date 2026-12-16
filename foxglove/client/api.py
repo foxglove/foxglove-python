@@ -33,40 +33,6 @@ from .pagination import Page
 from .dataset_download import download_episode, export_dataset
 
 
-class _EventFields(TypedDict, total=False):
-    device_id: str
-    device_name: str
-    recording_id: str
-    recording_key: str
-    session_id: str
-    session_key: str
-    metadata: Dict[str, str]
-    event_type_id: str
-
-
-class _EventCreateFields(_EventFields, total=False):
-    end: Optional[datetime.datetime]
-    properties: Dict[str, Union[str, bool, float, int, List[str]]]
-
-
-class EventCreate(_EventCreateFields):
-    """A new event in a batch. Specify one device, recording, or session."""
-
-    start: datetime.datetime
-
-
-class _EventUpdateFields(_EventFields, total=False):
-    start: datetime.datetime
-    end: datetime.datetime
-    properties: Dict[str, Union[str, bool, float, int, List[str], None]]
-
-
-class EventUpdate(_EventUpdateFields):
-    """Changes to an existing event. Omit the resource to keep it unchanged."""
-
-    event_id: str
-
-
 class _SessionManifestFilename(TypedDict):
     filename: str
 
@@ -340,6 +306,7 @@ class Client:
             If provided the event's custom properties must conform to the Event Type's schema.
         """
         params = _event_mutation(
+            creating=True,
             project_id=project_id,
             device_id=device_id,
             device_name=device_name,
@@ -397,7 +364,7 @@ class Client:
         event_type_id: New Event Type ID for the event.
         """
         params = _event_mutation(
-            event_id=event_id,
+            creating=False,
             device_id=device_id,
             device_name=device_name,
             recording_id=recording_id,
@@ -410,68 +377,10 @@ class Client:
             properties=properties,
             event_type_id=event_type_id,
         )
-        params.pop("id")
         response = self.__session.patch(
             self.__url__(f"/v1/events/{event_id}"), json=params
         )
         return _event_dict(json_or_raise(response))
-
-    def batch_events(
-        self,
-        *,
-        project_id: str,
-        create: Sequence[EventCreate] = (),
-        update: Sequence[EventUpdate] = (),
-        delete: Sequence[str] = (),
-    ):
-        """Applies up to 50 event changes in a single transaction.
-
-        project_id: The project that contains all events in the batch.
-        create: Events to create. Each entry requires a start time and one
-            device, recording, or session. Omit end for an instantaneous event.
-        update: Changes to existing events. Each entry requires an event_id.
-            Set a property to None to remove it.
-        delete: IDs of events to delete. The API skips IDs that no longer exist
-            or are outside the organization or project. These IDs are absent
-            from the deleted list.
-
-        Supply at least one change. The limit applies to all three lists combined.
-        If the API rejects a change, it rolls back the entire batch and the
-        client raises requests.HTTPError.
-
-        Returns a dictionary with three lists. The created and updated lists
-        contain event dictionaries. Each entry in deleted contains only the
-        event ID, for example {"id": "evt_123"}.
-        """
-        if isinstance(delete, str) or any(not event_id.strip() for event_id in delete):
-            raise ValueError("Pass a sequence of non-empty event IDs to delete")
-        if not 1 <= len(create) + len(update) + len(delete) <= 50:
-            raise ValueError("A batch must contain between 1 and 50 event mutations")
-        if any("event_id" in item or "project_id" in item for item in create):
-            raise ValueError("Batch creates inherit project_id and cannot set event_id")
-        if any(
-            not (item.get("event_id") or "").strip() or "project_id" in item
-            for item in update
-        ):
-            raise ValueError("Batch updates require event_id and inherit project_id")
-        ids = [item["event_id"] for item in update] + list(delete)
-        if len(set(ids)) != len(ids):
-            raise ValueError("An event may only be updated or deleted once per batch")
-        body: Dict[str, Any] = {"projectId": project_id}
-        if create:
-            body["create"] = [_event_mutation(**item) for item in create]
-        if update:
-            body["update"] = [_event_mutation(**item) for item in update]
-        if delete:
-            body["delete"] = [{"id": event_id} for event_id in delete]
-        result = json_or_raise(
-            self.__session.post(self.__url__("/v1/events/batch"), json=body)
-        )
-        return {
-            "created": [_event_dict(event) for event in result["created"]],
-            "updated": [_event_dict(event) for event in result["updated"]],
-            "deleted": result["deleted"],
-        }
 
     def delete_event(
         self,
@@ -4303,7 +4212,7 @@ def _lake_file_dict(lake_file):
 
 def _event_mutation(
     *,
-    event_id: Optional[str] = None,
+    creating: bool,
     project_id: Optional[str] = None,
     device_id: Optional[str] = None,
     device_name: Optional[str] = None,
@@ -4336,7 +4245,7 @@ def _event_mutation(
         raise ValueError(
             "Use non-empty selectors for a single device, recording or session"
         )
-    if event_id is None:
+    if creating:
         if not target:
             raise RuntimeError(
                 "Creating an event requires a device, recording or session"
@@ -4350,7 +4259,6 @@ def _event_mutation(
     return without_nulls(
         {
             **target,
-            "id": event_id,
             "projectId": project_id,
             "start": start.astimezone().isoformat() if start else None,
             "end": end.astimezone().isoformat() if end else None,

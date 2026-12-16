@@ -3104,6 +3104,9 @@ class Client:
         key_matches: Optional[str] = None,
         start: Optional[datetime.datetime] = None,
         end: Optional[datetime.datetime] = None,
+        created_after: Optional[datetime.datetime] = None,
+        created_before: Optional[datetime.datetime] = None,
+        has_recordings: Optional[bool] = None,
         sort_by: Optional[str] = None,
         sort_order: Optional[str] = None,
         limit: Optional[int] = None,
@@ -3121,6 +3124,10 @@ class Client:
             Only sessions with messages within this time range will be returned.
         end: Optionally specify the end of an inclusive time range.
             Only sessions with messages within this time range will be returned.
+        created_after: Only include sessions created at or after this time.
+        created_before: Only include sessions created at or before this time.
+        has_recordings: Pass True for sessions with recordings or False for
+            empty sessions. Omit to include both.
         sort_by: Optionally sort returned sessions by a field in the response type.
             Must be one of "id", "created_at", "updated_at".
         sort_order: Optionally specify the sort order, either "asc" or "desc".
@@ -3137,6 +3144,15 @@ class Client:
             "keyMatches": key_matches,
             "start": start.astimezone().isoformat() if start else None,
             "end": end.astimezone().isoformat() if end else None,
+            "createdAfter": (
+                created_after.astimezone().isoformat() if created_after else None
+            ),
+            "createdBefore": (
+                created_before.astimezone().isoformat() if created_before else None
+            ),
+            "hasRecordings": (
+                bool_query_param(has_recordings) if has_recordings is not None else None
+            ),
             "sortBy": camelize(sort_by),
             "sortOrder": sort_order,
             "limit": limit,

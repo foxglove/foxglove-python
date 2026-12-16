@@ -27,7 +27,7 @@ from mcap.decoder import DecoderFactory
 from mcap.reader import make_reader
 from mcap.records import Schema as McapSchema
 from mcap.well_known import MessageEncoding
-from typing_extensions import Protocol, Required, TypedDict
+from typing_extensions import Protocol, TypedDict
 
 from .pagination import Page
 from .dataset_download import download_episode, export_dataset
@@ -44,21 +44,27 @@ class _EventFields(TypedDict, total=False):
     event_type_id: str
 
 
-class EventCreate(_EventFields, total=False):
-    """A new event in a batch. Specify one device, recording, or session."""
-
-    start: Required[datetime.datetime]
+class _EventCreateFields(_EventFields, total=False):
     end: Optional[datetime.datetime]
     properties: Dict[str, Union[str, bool, float, int, List[str]]]
 
 
-class EventUpdate(_EventFields, total=False):
-    """Changes to an existing event. Omit the resource to keep it unchanged."""
+class EventCreate(_EventCreateFields):
+    """A new event in a batch. Specify one device, recording, or session."""
 
-    event_id: Required[str]
+    start: datetime.datetime
+
+
+class _EventUpdateFields(_EventFields, total=False):
     start: datetime.datetime
     end: datetime.datetime
     properties: Dict[str, Union[str, bool, float, int, List[str], None]]
+
+
+class EventUpdate(_EventUpdateFields):
+    """Changes to an existing event. Omit the resource to keep it unchanged."""
+
+    event_id: str
 
 
 class _SessionManifestFilename(TypedDict):
@@ -314,7 +320,8 @@ class Client:
         Creates an event on a device, recording, or session.
 
         Specify exactly one resource. Use its ID, the device name, or the key
-        of the recording or session.
+        of the recording or session. If you supply both identifiers, they must
+        refer to the same resource.
 
         device_id: The ID of the device associated with this event.
         device_name: The name of the device associated with this event.
@@ -369,9 +376,10 @@ class Client:
         """
         Updates an existing event.
 
-        To move the event within its project, specify one of device_id, device_name,
-        recording_id, recording_key, session_id, or session_key. Omit these arguments
-        to keep the event on its current resource.
+        To move the event within its project, specify a device (device_id or
+        device_name), recording (recording_id or recording_key), or session
+        (session_id or session_key). Both identifiers must refer to the same
+        resource if supplied together. Omit them to keep the current resource.
 
         event_id: The ID of the event to update.
         start: New event start time.
@@ -422,7 +430,9 @@ class Client:
             device, recording, or session. Omit end for an instantaneous event.
         update: Changes to existing events. Each entry requires an event_id.
             Set a property to None to remove it.
-        delete: IDs of events to delete.
+        delete: IDs of events to delete. The API skips IDs that no longer exist
+            or are outside the organization or project. These IDs are absent
+            from the deleted list.
 
         Supply at least one change. The limit applies to all three lists combined.
         If the API rejects a change, it rolls back the entire batch and the
@@ -489,9 +499,9 @@ class Client:
         *,
         device_id: Optional[str] = None,
         device_name: Optional[str] = None,
-        recording_id: Optional[str] = None,
+        recording_id: Optional[Union[str, List[str]]] = None,
         session_id: Optional[str] = None,
-        resource_type: Optional[str] = None,
+        resource_type: Optional[Union[str, List[str]]] = None,
         sort_by: Optional[str] = None,
         sort_order: Optional[str] = None,
         limit: Optional[int] = None,
@@ -511,11 +521,12 @@ class Client:
 
         device_id: ID of the device associated with the events.
         device_name: Name of the device associated with the events.
-        recording_id: Events on this recording and overlapping device events.
+        recording_id: A recording ID or list of up to 50 IDs. Includes events on
+            those recordings and overlapping device events.
         session_id: Events on this session and its recordings, plus device events
             that overlap those recordings.
-        resource_type: Filter by "device", "recording", or "session". For example,
-            set session_id and resource_type="session" to retrieve only events
+        resource_type: Filter by "device", "recording", "session", or a list of these.
+            Set session_id and resource_type="session" to retrieve only events
             attached directly to that session.
         sort_by: Optionally sort records by this field name (e.g. "device_id").
         sort_order: Optionally specify the sort order, either "asc" or "desc".
@@ -534,17 +545,21 @@ class Client:
         query_fields: Optionally specify which fields `query` filters on:
             "metadata" (the default) and/or "properties".
         """
-        if (
-            sum(
-                (
-                    device_id is not None or device_name is not None,
-                    recording_id is not None,
-                    session_id is not None,
-                )
-            )
-            > 1
-        ):
+        resources = (
+            device_id is not None or device_name is not None,
+            recording_id is not None,
+            session_id is not None,
+        )
+        if sum(resources) > 1:
             raise ValueError("Choose only one device, recording or session filter")
+        if isinstance(recording_id, list):
+            if not 1 <= len(recording_id) <= 50:
+                raise ValueError("Provide between 1 and 50 recording IDs")
+            recording_id = ",".join(recording_id)
+        if isinstance(resource_type, list):
+            if not resource_type:
+                raise ValueError("Provide at least one resource type")
+            resource_type = ",".join(resource_type)
         params = {
             "sessionId": session_id,
             "recordingId": recording_id,
@@ -4311,11 +4326,18 @@ def _event_mutation(
             "sessionKey": session_key,
         }
     )
-    if len(target) > 1 or any(not value.strip() for value in target.values()):
-        raise ValueError("Specify one non-empty device, recording or session selector")
+    resources = (
+        device_id is not None or device_name is not None,
+        recording_id is not None or recording_key is not None,
+        session_id is not None or session_key is not None,
+    )
+    if sum(resources) > 1 or any(not value.strip() for value in target.values()):
+        raise ValueError(
+            "Use non-empty selectors for a single device, recording or session"
+        )
     if event_id is None:
         if not target:
-            raise ValueError(
+            raise RuntimeError(
                 "Creating an event requires a device, recording or session"
             )
         if start is None:

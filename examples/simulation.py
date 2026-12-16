@@ -57,11 +57,11 @@ failures = {
     "lane_departure": datetime(2026, 1, 1, 0, 0, 2, tzinfo=timezone.utc),
     "planner_timeout": datetime(2026, 1, 1, 0, 0, 3, tzinfo=timezone.utc),
 }
-result = client.batch_events(
-    project_id=project_id,
-    create=[
-        {"session_id": session_id, "start": timestamp, "metadata": {"failure": name}}
-        for name, timestamp in failures.items()
-    ],
-)
-print(f"Created {len(result['created'])} events for session {session_id}")
+for name, timestamp in failures.items():
+    event = client.create_event(
+        session_id=session_id,
+        start=timestamp,
+        end=None,
+        metadata={"failure": name},
+    )
+    print(f"Created {name} event {event['id']} for session {session_id}")

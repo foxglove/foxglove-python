@@ -1,6 +1,7 @@
 import time
 import datetime
 
+import pytest
 import responses
 from faker import Faker
 from foxglove.client import Client
@@ -11,11 +12,17 @@ from .api_url import api_url
 fake = Faker()
 
 
+@pytest.mark.parametrize("with_name", [False, True])
 @responses.activate
-def test_create_event():
+def test_create_event(with_name):
     id = fake.uuid4()
     device_id = fake.uuid4()
     device_name = fake.name()
+    target = {"device_id": device_id}
+    expected = {"deviceId": device_id}
+    if with_name:
+        target["device_name"] = device_name
+        expected["deviceName"] = device_name
     start = datetime.datetime.now().astimezone()
     end = start + datetime.timedelta(seconds=10)
     now = datetime.datetime.now().astimezone()
@@ -25,7 +32,7 @@ def test_create_event():
         match=[
             json_params_matcher(
                 {
-                    "deviceId": device_id,
+                    **expected,
                     "start": start.astimezone().isoformat(),
                     "end": end.astimezone().isoformat(),
                     "metadata": {},
@@ -44,7 +51,7 @@ def test_create_event():
         },
     )
     client = Client("test")
-    event = client.create_event(device_id=device_id, start=start, end=end)
+    event = client.create_event(**target, start=start, end=end)
     assert event["start"] == start
     assert event["device_id"] == device_id
     assert event["device"] == {"id": device_id, "name": device_name}
@@ -360,3 +367,99 @@ def test_get_events_with_filters():
         query_fields=["metadata", "properties"],
     )
     assert events == []
+
+
+def resource_event(**target):
+    now = "2026-01-01T00:00:00Z"
+    return dict(
+        id="evt_1",
+        start=now,
+        end=now,
+        createdAt=now,
+        updatedAt=now,
+        metadata={},
+        **target,
+    )
+
+
+@responses.activate
+def test_session_event_moves_to_recording():
+    client = Client("test")
+    start = datetime.datetime.now().astimezone()
+    session = {"id": "ses_1", "key": "run-42"}
+    recording = {"id": "rec_1", "path": "front.mcap", "key": None}
+    responses.post(
+        api_url("/v1/events"),
+        match=[
+            json_params_matcher(
+                {
+                    "projectId": "prj_1",
+                    "sessionKey": "run-42",
+                    "start": start.isoformat(),
+                    "end": start.isoformat(),
+                    "metadata": {},
+                }
+            )
+        ],
+        json=resource_event(sessionId="ses_1", session=session),
+    )
+    event = client.create_event(
+        project_id="prj_1", session_key="run-42", start=start, end=None
+    )
+    assert event["device"] is None
+    assert event["session"] == session
+    assert event["session_id"] == "ses_1"
+
+    moved = resource_event(recordingId="rec_1", recording=recording)
+    responses.patch(
+        api_url("/v1/events/evt_1"),
+        match=[json_params_matcher({"recordingKey": "front"})],
+        json=moved,
+    )
+    event = client.update_event(event_id=event["id"], recording_key="front")
+    assert event["recording"] == recording
+    assert event["recording_id"] == "rec_1"
+    assert event["session"] is None
+    responses.get(
+        api_url("/v1/events"),
+        match=[query_param_matcher({"recordingId": "rec_1"})],
+        json=[moved],
+    )
+    assert client.get_events(recording_id="rec_1") == [event]
+    responses.get(
+        api_url("/v1/events"),
+        match=[
+            query_param_matcher(
+                {"recordingId": "rec_1,rec_2", "resourceType": "recording,device"}
+            )
+        ],
+        json=[moved],
+    )
+    assert client.get_events(
+        recording_id=["rec_1", "rec_2"], resource_type=["recording", "device"]
+    ) == [event]
+    responses.get(
+        api_url("/v1/events"),
+        match=[query_param_matcher({"sessionId": "ses_1", "resourceType": "session"})],
+        json=[],
+    )
+    assert client.get_events(session_id="ses_1", resource_type="session") == []
+
+
+@responses.activate
+def test_invalid_event_filters():
+    client = Client("test")
+    with pytest.raises(ValueError, match="50"):
+        client.get_events(recording_id=[f"rec_{i}" for i in range(51)])
+    with pytest.raises(ValueError, match="resource type"):
+        client.get_events(resource_type=[])
+
+
+@responses.activate
+def test_invalid_event_mutations():
+    client = Client("test")
+    with pytest.raises(RuntimeError):
+        client.create_event(start=datetime.datetime.now(), end=None)
+    with pytest.raises(ValueError, match="selector"):
+        client.update_event(event_id="evt_1", device_id="dev_1", session_id="ses_1")
+    assert not responses.calls

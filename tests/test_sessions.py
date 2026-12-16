@@ -6,7 +6,11 @@ import pytest
 import responses
 from faker import Faker
 from foxglove.client import Client
-from responses.matchers import json_params_matcher, query_string_matcher
+from responses.matchers import (
+    json_params_matcher,
+    query_param_matcher,
+    query_string_matcher,
+)
 
 from .api_url import api_url
 
@@ -66,6 +70,31 @@ def test_get_sessions():
     assert result[0]["updated_at"] == arrow.get(s1["updatedAt"]).datetime
     assert result[0]["recordings"] == s1["recordings"]
     assert result[0]["properties"] == s1["properties"]
+
+
+@pytest.mark.parametrize("has_recordings, expected", [(True, "true"), (False, "false")])
+@responses.activate
+def test_get_sessions_by_creation_time_and_recordings(has_recordings, expected):
+    earlier = NOW - datetime.timedelta(hours=1)
+    responses.get(
+        api_url("/v1/sessions"),
+        match=[
+            query_param_matcher(
+                {
+                    "createdAfter": earlier.isoformat(),
+                    "createdBefore": NOW.isoformat(),
+                    "hasRecordings": expected,
+                }
+            )
+        ],
+        json=[],
+    )
+    assert (
+        Client("test").get_sessions(
+            created_after=earlier, created_before=NOW, has_recordings=has_recordings
+        )
+        == []
+    )
 
 
 @responses.activate

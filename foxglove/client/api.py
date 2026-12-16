@@ -271,6 +271,10 @@ class Client:
         *,
         device_id: Optional[str] = None,
         device_name: Optional[str] = None,
+        recording_id: Optional[str] = None,
+        recording_key: Optional[str] = None,
+        session_id: Optional[str] = None,
+        session_key: Optional[str] = None,
         project_id: Optional[str] = None,
         start: datetime.datetime,
         end: Optional[datetime.datetime],
@@ -279,12 +283,17 @@ class Client:
         event_type_id: Optional[str] = None,
     ):
         """
-        Creates a new event.
+        Creates an event on a device, recording, or session.
 
-        device_id: The id of the device associated with this event.
+        Specify exactly one resource. Use its ID, the device name, or the key
+        of the recording or session. If you supply both identifiers, they must
+        refer to the same resource.
+
+        device_id: The ID of the device associated with this event.
         device_name: The name of the device associated with this event.
-        project_id: Optional Project to associate with this event.
-            Required when `device_name` is shared across projects.
+        recording_id, recording_key: Recording ID or key.
+        session_id, session_key: Session ID or key.
+        project_id: Project to disambiguate a name or key shared across projects.
         start: The event start time.
         end: The event end time. If not provided, an instantaneous event (with end == start)
             is created.
@@ -296,35 +305,34 @@ class Client:
         event_type_id: Optional Event Type ID for the event.
             If provided the event's custom properties must conform to the Event Type's schema.
         """
-        if metadata is None:
-            metadata = {}
-        if end is None:
-            end = start
-        if device_id is None and device_name is None:
-            raise RuntimeError(
-                "device_id or device_name must be provided to create_event"
-            )
-        params = {
-            "deviceId": device_id,
-            "deviceName": device_name,
-            "projectId": project_id,
-            "start": start.astimezone().isoformat(),
-            "end": end.astimezone().isoformat(),
-            "metadata": metadata,
-            "properties": properties,
-            "eventTypeId": event_type_id,
-        }
-        response = self.__session.post(
-            self.__url__("/v1/events"),
-            json={k: v for k, v in params.items() if v is not None},
+        params = _event_mutation(
+            creating=True,
+            project_id=project_id,
+            device_id=device_id,
+            device_name=device_name,
+            recording_id=recording_id,
+            recording_key=recording_key,
+            session_id=session_id,
+            session_key=session_key,
+            start=start,
+            end=end,
+            metadata=metadata,
+            properties=properties,
+            event_type_id=event_type_id,
         )
-
+        response = self.__session.post(self.__url__("/v1/events"), json=params)
         return _event_dict(json_or_raise(response))
 
     def update_event(
         self,
         *,
         event_id: str,
+        device_id: Optional[str] = None,
+        device_name: Optional[str] = None,
+        recording_id: Optional[str] = None,
+        recording_key: Optional[str] = None,
+        session_id: Optional[str] = None,
+        session_key: Optional[str] = None,
         start: Optional[datetime.datetime] = None,
         end: Optional[datetime.datetime] = None,
         metadata: Optional[Dict[str, str]] = None,
@@ -336,7 +344,12 @@ class Client:
         """
         Updates an existing event.
 
-        event_id: The id of the event to update.
+        To move the event within its project, specify a device (device_id or
+        device_name), recording (recording_id or recording_key), or session
+        (session_id or session_key). Both identifiers must refer to the same
+        resource if supplied together. Omit them to keep the current resource.
+
+        event_id: The ID of the event to update.
         start: New event start time.
         end: New event end time.
         metadata: An object with user-defined string keys and string values.
@@ -350,20 +363,23 @@ class Client:
             Must conform to the event_type_id schema if provided.
         event_type_id: New Event Type ID for the event.
         """
-        params = {
-            "start": start.astimezone().isoformat() if start else None,
-            "end": end.astimezone().isoformat() if end else None,
-            # allow sending {} for metadata or properties
-            "metadata": metadata if metadata is not None else None,
-            "properties": properties if properties is not None else None,
-            # allow sending "" to unset the event_type_id
-            "eventTypeId": event_type_id if event_type_id is not None else None,
-        }
-        response = self.__session.patch(
-            self.__url__(f"/v1/events/{event_id}"),
-            json=without_nulls(params),
+        params = _event_mutation(
+            creating=False,
+            device_id=device_id,
+            device_name=device_name,
+            recording_id=recording_id,
+            recording_key=recording_key,
+            session_id=session_id,
+            session_key=session_key,
+            start=start,
+            end=end,
+            metadata=metadata,
+            properties=properties,
+            event_type_id=event_type_id,
         )
-
+        response = self.__session.patch(
+            self.__url__(f"/v1/events/{event_id}"), json=params
+        )
         return _event_dict(json_or_raise(response))
 
     def delete_event(
@@ -393,6 +409,9 @@ class Client:
         *,
         device_id: Optional[str] = None,
         device_name: Optional[str] = None,
+        recording_id: Optional[Union[str, List[str]]] = None,
+        session_id: Optional[str] = None,
+        resource_type: Optional[Union[str, List[str]]] = None,
         sort_by: Optional[str] = None,
         sort_order: Optional[str] = None,
         limit: Optional[int] = None,
@@ -410,8 +429,15 @@ class Client:
         """
         Retrieves events.
 
-        device_id: Id of the device associated with the events.
+        device_id: ID of the device associated with the events.
         device_name: Name of the device associated with the events.
+        recording_id: A recording ID or list of up to 50 IDs. Includes events on
+            those recordings and overlapping device events.
+        session_id: Events on this session and its recordings, plus device events
+            that overlap those recordings.
+        resource_type: Filter by "device", "recording", "session", or a list of these.
+            Set session_id and resource_type="session" to retrieve only events
+            attached directly to that session.
         sort_by: Optionally sort records by this field name (e.g. "device_id").
         sort_order: Optionally specify the sort order, either "asc" or "desc".
         limit: Optionally limit the number of records returned.
@@ -429,7 +455,25 @@ class Client:
         query_fields: Optionally specify which fields `query` filters on:
             "metadata" (the default) and/or "properties".
         """
+        resources = (
+            device_id is not None or device_name is not None,
+            recording_id is not None,
+            session_id is not None,
+        )
+        if sum(resources) > 1:
+            raise ValueError("Choose only one device, recording or session filter")
+        if isinstance(recording_id, list):
+            if not 1 <= len(recording_id) <= 50:
+                raise ValueError("Provide between 1 and 50 recording IDs")
+            recording_id = ",".join(recording_id)
+        if isinstance(resource_type, list):
+            if not resource_type:
+                raise ValueError("Provide at least one resource type")
+            resource_type = ",".join(resource_type)
         params = {
+            "sessionId": session_id,
+            "recordingId": recording_id,
+            "resourceType": resource_type,
             "deviceId": device_id,
             "deviceName": device_name,
             "sortBy": camelize(sort_by),
@@ -3060,6 +3104,9 @@ class Client:
         key_matches: Optional[str] = None,
         start: Optional[datetime.datetime] = None,
         end: Optional[datetime.datetime] = None,
+        created_after: Optional[datetime.datetime] = None,
+        created_before: Optional[datetime.datetime] = None,
+        has_recordings: Optional[bool] = None,
         sort_by: Optional[str] = None,
         sort_order: Optional[str] = None,
         limit: Optional[int] = None,
@@ -3077,6 +3124,10 @@ class Client:
             Only sessions with messages within this time range will be returned.
         end: Optionally specify the end of an inclusive time range.
             Only sessions with messages within this time range will be returned.
+        created_after: Only include sessions created at or after this time.
+        created_before: Only include sessions created at or before this time.
+        has_recordings: Pass True for sessions with recordings or False for
+            empty sessions. Omit to include both.
         sort_by: Optionally sort returned sessions by a field in the response type.
             Must be one of "id", "created_at", "updated_at".
         sort_order: Optionally specify the sort order, either "asc" or "desc".
@@ -3093,6 +3144,15 @@ class Client:
             "keyMatches": key_matches,
             "start": start.astimezone().isoformat() if start else None,
             "end": end.astimezone().isoformat() if end else None,
+            "createdAfter": (
+                created_after.astimezone().isoformat() if created_after else None
+            ),
+            "createdBefore": (
+                created_before.astimezone().isoformat() if created_before else None
+            ),
+            "hasRecordings": (
+                bool_query_param(has_recordings) if has_recordings is not None else None
+            ),
             "sortBy": camelize(sort_by),
             "sortOrder": sort_order,
             "limit": limit,
@@ -4166,10 +4226,73 @@ def _lake_file_dict(lake_file):
     }
 
 
+def _event_mutation(
+    *,
+    creating: bool,
+    project_id: Optional[str] = None,
+    device_id: Optional[str] = None,
+    device_name: Optional[str] = None,
+    recording_id: Optional[str] = None,
+    recording_key: Optional[str] = None,
+    session_id: Optional[str] = None,
+    session_key: Optional[str] = None,
+    start: Optional[datetime.datetime] = None,
+    end: Optional[datetime.datetime] = None,
+    metadata: Optional[Dict[str, str]] = None,
+    properties: Optional[Dict[str, Any]] = None,
+    event_type_id: Optional[str] = None,
+):
+    target = without_nulls(
+        {
+            "deviceId": device_id,
+            "deviceName": device_name,
+            "recordingId": recording_id,
+            "recordingKey": recording_key,
+            "sessionId": session_id,
+            "sessionKey": session_key,
+        }
+    )
+    resources = (
+        device_id is not None or device_name is not None,
+        recording_id is not None or recording_key is not None,
+        session_id is not None or session_key is not None,
+    )
+    if sum(resources) > 1 or any(not value.strip() for value in target.values()):
+        raise ValueError(
+            "Use non-empty selectors for a single device, recording or session"
+        )
+    if creating:
+        if not target:
+            raise RuntimeError(
+                "Creating an event requires a device, recording or session"
+            )
+        if start is None:
+            raise ValueError("Creating an event requires a start time")
+        if end is None:
+            end = start
+        if metadata is None:
+            metadata = {}
+    return without_nulls(
+        {
+            **target,
+            "projectId": project_id,
+            "start": start.astimezone().isoformat() if start else None,
+            "end": end.astimezone().isoformat() if end else None,
+            "metadata": metadata,
+            "properties": properties,
+            "eventTypeId": event_type_id,
+        }
+    )
+
+
 def _event_dict(json_event):
     return {
         "id": json_event["id"],
         "device_id": json_event.get("deviceId"),
+        "recording_id": json_event.get("recordingId"),
+        "recording": json_event.get("recording"),
+        "session_id": json_event.get("sessionId"),
+        "session": json_event.get("session"),
         "device": json_event.get("device"),
         "start": arrow.get(json_event["start"]).datetime,
         "end": arrow.get(json_event["end"]).datetime,

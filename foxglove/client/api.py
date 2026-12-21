@@ -33,6 +33,46 @@ from .pagination import Page
 from .dataset_download import download_episode, export_dataset
 
 
+class _EventFields(TypedDict, total=False):
+    device_id: str
+    device_name: str
+    recording_id: str
+    recording_key: str
+    session_id: str
+    session_key: str
+    metadata: Dict[str, str]
+    event_type_id: str
+
+
+class _EventCreateFields(_EventFields, total=False):
+    end: Optional[datetime.datetime]
+    properties: Dict[str, Union[str, bool, float, int, List[str]]]
+
+
+class EventCreate(_EventCreateFields):
+    """A new event in a batch. Specify one device, recording, or session."""
+
+    start: datetime.datetime
+
+
+class _EventUpdateFields(_EventFields, total=False):
+    start: datetime.datetime
+    end: datetime.datetime
+    properties: Dict[str, Union[str, bool, float, int, List[str], None]]
+
+
+class EventUpdate(_EventUpdateFields):
+    """Changes to an existing event. Omit the resource to keep it unchanged."""
+
+    event_id: str
+
+
+class EventBatchResult(TypedDict):
+    created: List[Dict[str, Any]]
+    updated: List[Dict[str, Any]]
+    deleted: List[str]
+
+
 class _SessionManifestFilename(TypedDict):
     filename: str
 
@@ -381,6 +421,65 @@ class Client:
             self.__url__(f"/v1/events/{event_id}"), json=params
         )
         return _event_dict(json_or_raise(response))
+
+    def batch_events(
+        self,
+        *,
+        project_id: str,
+        create: Sequence[EventCreate] = (),
+        update: Sequence[EventUpdate] = (),
+        delete: Sequence[str] = (),
+    ) -> EventBatchResult:
+        """Applies 1 to 50 event changes in one request.
+
+        project_id: The project that contains all events in the batch.
+        create: Events to create. Specify a resource and start time for each
+            event. Omit end for an instantaneous event.
+        update: Changes to existing events, each identified by event_id.
+            Specify a different resource to move an event within the project.
+            Set a property to None to remove it.
+        delete: Event IDs to delete.
+
+        The limit applies to all three lists combined. Each nonempty list
+        requires the corresponding permission. If the API rejects a change,
+        it rolls back the batch and the client raises requests.HTTPError.
+
+        Returns created and updated event dictionaries and deleted event IDs
+        in the order the API returns them. Skipped deletions are omitted.
+        """
+        if not project_id.strip():
+            raise ValueError("A batch requires a project ID")
+        if not 1 <= len(create) + len(update) + len(delete) <= 50:
+            raise ValueError("A batch must contain between 1 and 50 event changes")
+        if isinstance(delete, str) or any(not event_id.strip() for event_id in delete):
+            raise ValueError("Pass a sequence of non-empty event IDs to delete")
+        if any(not item.get("event_id", "").strip() for item in update):
+            raise ValueError("Each update requires an event_id")
+        ids = [item["event_id"] for item in update] + list(delete)
+        if len(set(ids)) != len(ids):
+            raise ValueError("An event may only be updated or deleted once per batch")
+
+        body: Dict[str, Any] = {"projectId": project_id}
+        if create:
+            body["create"] = [_event_mutation(creating=True, **item) for item in create]
+        if update:
+            body["update"] = []
+            for item in update:
+                fields: Dict[str, Any] = dict(item)
+                event_id = fields.pop("event_id")
+                body["update"].append(
+                    {"id": event_id, **_event_mutation(creating=False, **fields)}
+                )
+        if delete:
+            body["delete"] = [{"id": event_id} for event_id in delete]
+
+        response = self.__session.post(self.__url__("/v1/events/batch"), json=body)
+        result = json_or_raise(response)
+        return {
+            "created": [_event_dict(event) for event in result["created"]],
+            "updated": [_event_dict(event) for event in result["updated"]],
+            "deleted": [event["id"] for event in result["deleted"]],
+        }
 
     def delete_event(
         self,

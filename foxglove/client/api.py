@@ -382,6 +382,44 @@ class Client:
         )
         return _event_dict(json_or_raise(response))
 
+    def batch_events(
+        self,
+        *,
+        project_id: str,
+        create: Optional[List[Dict[str, Any]]] = None,
+        update: Optional[List[Dict[str, Any]]] = None,
+        delete: Optional[List[str]] = None,
+    ):
+        """Create, update, and delete events in one transaction.
+
+        Include 1 to 50 changes across all three lists. Each nonempty list requires
+        the corresponding permission. If any change fails, no changes are applied.
+
+        :param project_id: The ID of the project that contains the events.
+        :param create: Events to create. Each dictionary requires a ``start`` datetime
+            and one resource specified by ``device_id`` or ``device_name``, ``recording_id``
+            or ``recording_key``, or ``session_id`` or ``session_key``. Omit ``end`` for an
+            instantaneous event. You can also set ``metadata``, ``properties``, and
+            ``event_type_id``.
+        :param update: Event updates. Each dictionary requires ``id`` and may include
+            any of the fields accepted by ``create``. Specify a new resource to move
+            an event. To unset a property, pass None as the value.
+        :param delete: Event IDs to delete.
+        :return: A dictionary with ``created`` and ``updated`` events and ``deleted`` event
+            IDs in the order the API returns them. The API skips deletions for events
+            that do not exist or belong to a different project.
+        """
+        body = _event_batch_request(
+            project_id=project_id, create=create, update=update, delete=delete
+        )
+        response = self.__session.post(self.__url__("/v1/events/batch"), json=body)
+        result = json_or_raise(response)
+        return {
+            "created": [_event_dict(event) for event in result["created"]],
+            "updated": [_event_dict(event) for event in result["updated"]],
+            "deleted": [event["id"] for event in result["deleted"]],
+        }
+
     def delete_event(
         self,
         *,
@@ -4224,6 +4262,45 @@ def _lake_file_dict(lake_file):
         "path": lake_file["path"],
         "topics": lake_file["topics"],
     }
+
+
+def _event_batch_request(
+    *,
+    project_id: str,
+    create: Optional[List[Dict[str, Any]]],
+    update: Optional[List[Dict[str, Any]]],
+    delete: Optional[List[str]],
+) -> Dict[str, Any]:
+    create = create or []
+    update = update or []
+    if delete is None:
+        delete = []
+    if not project_id.strip():
+        raise ValueError("A batch requires a project ID")
+    if not 1 <= len(create) + len(update) + len(delete) <= 50:
+        raise ValueError("A batch must contain between 1 and 50 event changes")
+    if isinstance(delete, str) or any(not event_id.strip() for event_id in delete):
+        raise ValueError("Pass a list of non-empty event IDs to delete")
+    if any(not item.get("id", "").strip() for item in update):
+        raise ValueError("Each update requires a non-empty id")
+    ids = [item["id"] for item in update] + list(delete)
+    if len(set(ids)) != len(ids):
+        raise ValueError("An event may only be updated or deleted once per batch")
+
+    body: Dict[str, Any] = {"projectId": project_id}
+    if create:
+        body["create"] = [_event_mutation(creating=True, **item) for item in create]
+    if update:
+        body["update"] = []
+        for item in update:
+            fields = item.copy()
+            event_id = fields.pop("id")
+            body["update"].append(
+                {"id": event_id, **_event_mutation(creating=False, **fields)}
+            )
+    if delete:
+        body["delete"] = [{"id": event_id} for event_id in delete]
+    return body
 
 
 def _event_mutation(

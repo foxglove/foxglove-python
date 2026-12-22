@@ -499,7 +499,7 @@ def test_batch_events():
         ],
         update=[
             {
-                "event_id": "evt_2",
+                "id": "evt_2",
                 "recording_key": "front",
                 "properties": {"old_label": None},
             }
@@ -530,7 +530,7 @@ def test_batch_events_missing_permission_does_not_retry():
     with pytest.raises(requests.HTTPError, match="Forbidden"):
         Client("test").batch_events(
             project_id="prj_1",
-            update=[{"event_id": "evt_1", "device_id": "dev_2"}],
+            update=[{"id": "evt_1", "device_id": "dev_2"}],
             delete=["evt_2"],
         )
     assert len(responses.calls) == 1
@@ -547,10 +547,10 @@ def test_invalid_event_mutations():
         client.batch_events(project_id="prj_1")
     with pytest.raises(ValueError, match="50"):
         client.batch_events(
-            project_id="prj_1", delete=["evt_1"] * 50, update=[{"event_id": "evt_2"}]
+            project_id="prj_1", delete=["evt_1"] * 50, update=[{"id": "evt_2"}]
         )
     with pytest.raises(ValueError, match="once"):
         client.batch_events(
-            project_id="prj_1", delete=["evt_1"], update=[{"event_id": "evt_1"}]
+            project_id="prj_1", delete=["evt_1"], update=[{"id": "evt_1"}]
         )
     assert not responses.calls

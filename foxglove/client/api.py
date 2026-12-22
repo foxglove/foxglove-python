@@ -64,7 +64,7 @@ class _EventUpdateFields(_EventFields, total=False):
 class EventUpdate(_EventUpdateFields):
     """Changes to an existing event. Omit the resource to keep it unchanged."""
 
-    event_id: str
+    id: str
 
 
 class EventBatchResult(TypedDict):
@@ -440,7 +440,7 @@ class Client:
         project_id: The ID of the project that contains the events.
         create: Events to create. Specify a device, recording, or session and
             a start time for each event. Omit end for an instantaneous event.
-        update: Events to update. Specify the event_id for each event.
+        update: Events to update. Each dictionary requires ``id``.
             To move an event, specify a new device, recording, or session.
             To unset a property, pass None as the value.
         delete: The IDs of the events to delete.
@@ -455,9 +455,9 @@ class Client:
             raise ValueError("A batch must contain between 1 and 50 event changes")
         if isinstance(delete, str) or any(not event_id.strip() for event_id in delete):
             raise ValueError("Pass a sequence of non-empty event IDs to delete")
-        if any(not item.get("event_id", "").strip() for item in update):
-            raise ValueError("Each update requires an event_id")
-        ids = [item["event_id"] for item in update] + list(delete)
+        if any(not item.get("id", "").strip() for item in update):
+            raise ValueError("Each update requires a non-empty id")
+        ids = [item["id"] for item in update] + list(delete)
         if len(set(ids)) != len(ids):
             raise ValueError("An event may only be updated or deleted once per batch")
 
@@ -468,7 +468,7 @@ class Client:
             body["update"] = []
             for item in update:
                 fields: Dict[str, Any] = dict(item)
-                event_id = fields.pop("event_id")
+                event_id = fields.pop("id")
                 body["update"].append(
                     {"id": event_id, **_event_mutation(creating=False, **fields)}
                 )

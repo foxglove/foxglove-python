@@ -445,7 +445,8 @@ class Client:
         it rolls back the batch and the client raises requests.HTTPError.
 
         Returns created and updated event dictionaries and deleted event IDs
-        in the order the API returns them. Skipped deletions are omitted.
+        in the order the API returns them. The deleted list omits IDs of
+        events that do not exist or belong to a different project.
         """
         if not project_id.strip():
             raise ValueError("A batch requires a project ID")

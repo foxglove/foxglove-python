@@ -409,36 +409,9 @@ class Client:
             IDs in the order the API returns them. The API skips deletions for events
             that do not exist or belong to a different project.
         """
-        create = create or []
-        update = update or []
-        if delete is None:
-            delete = []
-        if not project_id.strip():
-            raise ValueError("A batch requires a project ID")
-        if not 1 <= len(create) + len(update) + len(delete) <= 50:
-            raise ValueError("A batch must contain between 1 and 50 event changes")
-        if isinstance(delete, str) or any(not event_id.strip() for event_id in delete):
-            raise ValueError("Pass a list of non-empty event IDs to delete")
-        if any(not item.get("id", "").strip() for item in update):
-            raise ValueError("Each update requires a non-empty id")
-        ids = [item["id"] for item in update] + list(delete)
-        if len(set(ids)) != len(ids):
-            raise ValueError("An event may only be updated or deleted once per batch")
-
-        body: Dict[str, Any] = {"projectId": project_id}
-        if create:
-            body["create"] = [_event_mutation(creating=True, **item) for item in create]
-        if update:
-            body["update"] = []
-            for item in update:
-                fields = item.copy()
-                event_id = fields.pop("id")
-                body["update"].append(
-                    {"id": event_id, **_event_mutation(creating=False, **fields)}
-                )
-        if delete:
-            body["delete"] = [{"id": event_id} for event_id in delete]
-
+        body = _event_batch_request(
+            project_id=project_id, create=create, update=update, delete=delete
+        )
         response = self.__session.post(self.__url__("/v1/events/batch"), json=body)
         result = json_or_raise(response)
         return {
@@ -4289,6 +4262,45 @@ def _lake_file_dict(lake_file):
         "path": lake_file["path"],
         "topics": lake_file["topics"],
     }
+
+
+def _event_batch_request(
+    *,
+    project_id: str,
+    create: Optional[List[Dict[str, Any]]],
+    update: Optional[List[Dict[str, Any]]],
+    delete: Optional[List[str]],
+) -> Dict[str, Any]:
+    create = create or []
+    update = update or []
+    if delete is None:
+        delete = []
+    if not project_id.strip():
+        raise ValueError("A batch requires a project ID")
+    if not 1 <= len(create) + len(update) + len(delete) <= 50:
+        raise ValueError("A batch must contain between 1 and 50 event changes")
+    if isinstance(delete, str) or any(not event_id.strip() for event_id in delete):
+        raise ValueError("Pass a list of non-empty event IDs to delete")
+    if any(not item.get("id", "").strip() for item in update):
+        raise ValueError("Each update requires a non-empty id")
+    ids = [item["id"] for item in update] + list(delete)
+    if len(set(ids)) != len(ids):
+        raise ValueError("An event may only be updated or deleted once per batch")
+
+    body: Dict[str, Any] = {"projectId": project_id}
+    if create:
+        body["create"] = [_event_mutation(creating=True, **item) for item in create]
+    if update:
+        body["update"] = []
+        for item in update:
+            fields = item.copy()
+            event_id = fields.pop("id")
+            body["update"].append(
+                {"id": event_id, **_event_mutation(creating=False, **fields)}
+            )
+    if delete:
+        body["delete"] = [{"id": event_id} for event_id in delete]
+    return body
 
 
 def _event_mutation(

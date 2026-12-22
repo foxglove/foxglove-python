@@ -430,23 +430,24 @@ class Client:
         update: Sequence[EventUpdate] = (),
         delete: Sequence[str] = (),
     ) -> EventBatchResult:
-        """Applies 1 to 50 event changes in one request.
+        """
+        Creates, updates, and deletes events in a single project.
 
-        project_id: The project that contains all events in the batch.
-        create: Events to create. Specify a resource and start time for each
-            event. Omit end for an instantaneous event.
-        update: Changes to existing events, each identified by event_id.
-            Specify a different resource to move an event within the project.
-            Set a property to None to remove it.
-        delete: Event IDs to delete.
-
-        The limit applies to all three lists combined. Each nonempty list
+        Include 1 to 50 changes across all three lists. Each nonempty list
         requires the corresponding permission. If the API rejects a change,
         it rolls back the batch and the client raises requests.HTTPError.
 
-        Returns created and updated event dictionaries and deleted event IDs
-        in the order the API returns them. The deleted list omits IDs of
-        events that do not exist or belong to a different project.
+        project_id: The ID of the project that contains the events.
+        create: Events to create. Specify a device, recording, or session and
+            a start time for each event. Omit end for an instantaneous event.
+        update: Events to update. Specify the event_id for each event.
+            To move an event, specify a new device, recording, or session.
+            To unset a property, pass None as the value.
+        delete: The IDs of the events to delete.
+
+        Returns created and updated events and deleted event IDs in the order
+        the API returns them. The deleted list omits IDs of events that do not
+        exist or belong to a different project.
         """
         if not project_id.strip():
             raise ValueError("A batch requires a project ID")

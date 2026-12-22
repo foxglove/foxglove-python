@@ -33,46 +33,6 @@ from .pagination import Page
 from .dataset_download import download_episode, export_dataset
 
 
-class _EventFields(TypedDict, total=False):
-    device_id: str
-    device_name: str
-    recording_id: str
-    recording_key: str
-    session_id: str
-    session_key: str
-    metadata: Dict[str, str]
-    event_type_id: str
-
-
-class _EventCreateFields(_EventFields, total=False):
-    end: Optional[datetime.datetime]
-    properties: Dict[str, Union[str, bool, float, int, List[str]]]
-
-
-class EventCreate(_EventCreateFields):
-    """A new event in a batch. Specify one device, recording, or session."""
-
-    start: datetime.datetime
-
-
-class _EventUpdateFields(_EventFields, total=False):
-    start: datetime.datetime
-    end: datetime.datetime
-    properties: Dict[str, Union[str, bool, float, int, List[str], None]]
-
-
-class EventUpdate(_EventUpdateFields):
-    """Changes to an existing event. Omit the resource to keep it unchanged."""
-
-    id: str
-
-
-class EventBatchResult(TypedDict):
-    created: List[Dict[str, Any]]
-    updated: List[Dict[str, Any]]
-    deleted: List[str]
-
-
 class _SessionManifestFilename(TypedDict):
     filename: str
 
@@ -426,35 +386,39 @@ class Client:
         self,
         *,
         project_id: str,
-        create: Sequence[EventCreate] = (),
-        update: Sequence[EventUpdate] = (),
-        delete: Sequence[str] = (),
-    ) -> EventBatchResult:
+        create: Optional[List[Dict[str, Any]]] = None,
+        update: Optional[List[Dict[str, Any]]] = None,
+        delete: Optional[List[str]] = None,
+    ):
+        """Create, update, and delete events in one transaction.
+
+        Include 1 to 50 changes across all three lists. Each nonempty list requires
+        the corresponding permission. If any change fails, no changes are applied.
+
+        :param project_id: The ID of the project that contains the events.
+        :param create: Events to create. Each dictionary requires a ``start`` datetime
+            and one resource specified by ``device_id`` or ``device_name``, ``recording_id``
+            or ``recording_key``, or ``session_id`` or ``session_key``. Omit ``end`` for an
+            instantaneous event. You can also set ``metadata``, ``properties``, and
+            ``event_type_id``.
+        :param update: Event updates. Each dictionary requires ``id`` and may include
+            any of the fields accepted by ``create``. Specify a new resource to move
+            an event. To unset a property, pass None as the value.
+        :param delete: Event IDs to delete.
+        :return: A dictionary with ``created`` and ``updated`` events and ``deleted`` event
+            IDs in the order the API returns them. The API skips deletions for events
+            that do not exist or belong to a different project.
         """
-        Creates, updates, and deletes events in a single project.
-
-        Include 1 to 50 changes across all three lists. Each nonempty list
-        requires the corresponding permission. If the API rejects a change,
-        it rolls back the batch and the client raises requests.HTTPError.
-
-        project_id: The ID of the project that contains the events.
-        create: Events to create. Specify a device, recording, or session and
-            a start time for each event. Omit end for an instantaneous event.
-        update: Events to update. Each dictionary requires ``id``.
-            To move an event, specify a new device, recording, or session.
-            To unset a property, pass None as the value.
-        delete: The IDs of the events to delete.
-
-        Returns created and updated events and deleted event IDs in the order
-        the API returns them. The deleted list omits IDs of events that do not
-        exist or belong to a different project.
-        """
+        create = create or []
+        update = update or []
+        if delete is None:
+            delete = []
         if not project_id.strip():
             raise ValueError("A batch requires a project ID")
         if not 1 <= len(create) + len(update) + len(delete) <= 50:
             raise ValueError("A batch must contain between 1 and 50 event changes")
         if isinstance(delete, str) or any(not event_id.strip() for event_id in delete):
-            raise ValueError("Pass a sequence of non-empty event IDs to delete")
+            raise ValueError("Pass a list of non-empty event IDs to delete")
         if any(not item.get("id", "").strip() for item in update):
             raise ValueError("Each update requires a non-empty id")
         ids = [item["id"] for item in update] + list(delete)
@@ -467,7 +431,7 @@ class Client:
         if update:
             body["update"] = []
             for item in update:
-                fields: Dict[str, Any] = dict(item)
+                fields = item.copy()
                 event_id = fields.pop("id")
                 body["update"].append(
                     {"id": event_id, **_event_mutation(creating=False, **fields)}

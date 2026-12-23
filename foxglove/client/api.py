@@ -3944,16 +3944,6 @@ class Client:
             for "clock.updated" and not allowed for other event types.
         :param event_type_id: For "event.created" and "event.updated" only. Starts
             runs only for events of this event type.
-
-        To start a run each time a dataset version is committed in the automation's
-        project, set the trigger as shown below. Draft edits do not start runs.
-
-        .. code-block:: python
-
-            client.set_automation_trigger(
-                automation_id=automation_id,
-                event_type="dataset.version.committed",
-            )
         """
         configuration = without_nulls(
             {

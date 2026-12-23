@@ -3932,7 +3932,8 @@ class Client:
         :param automation_id: The ID of the automation.
         :param event_type: The event that starts a run, such as "recording.created",
             "recording.imported", "session.created", "event.created",
-            "event.updated", or "clock.updated" for a trigger that runs on a schedule.
+            "event.updated", "dataset.version.committed", or "clock.updated" for a
+            trigger that runs on a schedule.
         :param enabled: Whether the trigger is enabled. When omitted, the trigger is
             enabled, even when it replaces a disabled trigger. Pass ``enabled=False``
             to keep a trigger disabled.

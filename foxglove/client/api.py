@@ -3932,7 +3932,8 @@ class Client:
         :param automation_id: The ID of the automation.
         :param event_type: The event that starts a run, such as "recording.created",
             "recording.imported", "session.created", "event.created",
-            "event.updated", or "clock.updated" for a trigger that runs on a schedule.
+            "event.updated", "dataset.version.committed", or "clock.updated" for a
+            trigger that runs on a schedule.
         :param enabled: Whether the trigger is enabled. When omitted, the trigger is
             enabled, even when it replaces a disabled trigger. Pass ``enabled=False``
             to keep a trigger disabled.
@@ -3943,6 +3944,16 @@ class Client:
             for "clock.updated" and not allowed for other event types.
         :param event_type_id: For "event.created" and "event.updated" only. Starts
             runs only for events of this event type.
+
+        To start a run each time a dataset version is committed in the automation's
+        project, set the trigger as shown below. Draft edits do not start runs.
+
+        .. code-block:: python
+
+            client.set_automation_trigger(
+                automation_id=automation_id,
+                event_type="dataset.version.committed",
+            )
         """
         configuration = without_nulls(
             {

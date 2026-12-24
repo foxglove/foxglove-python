@@ -116,7 +116,6 @@ def test_get_recordings():
         end=now,
         device_id=device_id,
         project_id=project_id,
-        include_metadata=True,
     )
     assert recordings == [
         {
@@ -193,7 +192,7 @@ def test_get_recordings_topic_and_metadata_query():
         json=[_recording_json()],
     )
     recordings = Client("test").get_recordings(
-        topic="/camera", metadata_query="robot:alpha"
+        topic="/camera", metadata_query="robot:alpha", include_metadata=False
     )
     assert [r["id"] for r in recordings] == ["rec_1"]
     assert recordings[0]["metadata"] is None

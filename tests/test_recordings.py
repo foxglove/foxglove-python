@@ -65,6 +65,17 @@ def test_get_recordings():
     responses.add(
         responses.GET,
         api_url("/v1/recordings"),
+        match=[
+            query_param_matcher(
+                {
+                    "start": now.astimezone().isoformat(),
+                    "end": now.astimezone().isoformat(),
+                    "deviceId": device_id,
+                    "projectId": project_id,
+                    "includeMetadata": "true",
+                }
+            )
+        ],
         json=[
             {
                 "id": recording_id_a,
@@ -101,10 +112,11 @@ def test_get_recordings():
     )
     client = Client("test")
     recordings = client.get_recordings(
-        start=datetime.now(),
-        end=datetime.now(),
+        start=now,
+        end=now,
         device_id=device_id,
         project_id=project_id,
+        include_metadata=True,
     )
     assert recordings == [
         {
@@ -171,7 +183,11 @@ def test_get_recordings_topic_and_metadata_query():
         api_url("/v1/recordings"),
         match=[
             query_param_matcher(
-                {"topic": "/camera", "metadataQuery": "robot:alpha"},
+                {
+                    "topic": "/camera",
+                    "metadataQuery": "robot:alpha",
+                    "includeMetadata": "false",
+                },
             )
         ],
         json=[_recording_json()],
@@ -180,6 +196,7 @@ def test_get_recordings_topic_and_metadata_query():
         topic="/camera", metadata_query="robot:alpha"
     )
     assert [r["id"] for r in recordings] == ["rec_1"]
+    assert recordings[0]["metadata"] is None
 
 
 @responses.activate

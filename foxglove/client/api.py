@@ -1787,8 +1787,11 @@ class Client:
         session_key: Optional[str] = None,
         topic: Optional[str] = None,
         metadata_query: Optional[str] = None,
+        include_metadata: bool = False,
     ):
         """Fetches recordings.
+
+        The metadata field is None unless requested and available.
 
         :param device_id: Optionally filter responses by this device ID.
         :param device_name: Optionally filter responses by this device name.
@@ -1811,6 +1814,8 @@ class Client:
         :param topic: Optionally filter responses to recordings containing this topic.
         :param metadata_query: Optionally filter recordings by metadata using the
             recordings search query syntax (e.g. "key:value").
+        :param include_metadata: Include MCAP metadata records in the results.
+            Filtering by metadata works with either setting.
         """
         all_params = {
             "deviceId": device_id,
@@ -1830,6 +1835,7 @@ class Client:
             "sessionKey": session_key,
             "topic": topic,
             "metadataQuery": metadata_query,
+            "includeMetadata": bool_query_param(include_metadata),
         }
         response = self.__session.get(
             self.__url__("/v1/recordings"),
